@@ -199,6 +199,23 @@ class FetchTest(Folders):
         self.assertIn("download failed", str(caught.exception))
         self.assertEqual(self.out_names(), [])
 
+    def test_a_folder_at_the_temporary_files_name_stops_with_a_message(self):
+        url = "https://museum.example/a.jpg"
+        self.manifest("a-sample", url, sha256(b"x"))
+        self.out.mkdir()
+        part = self.out / f".a-sample.jpg.{fetch_samples.os.getpid()}.part"
+        part.mkdir()
+        with self.assertRaises(FetchError) as caught:
+            self.fetch(LocalOpener({url: self.museum_file("a.jpg", b"x")}))
+        self.assertIn("cannot write", str(caught.exception))
+        self.assertTrue(part.is_dir())
+
+    def test_a_folder_named_like_a_manifest_is_not_read(self):
+        url = "https://museum.example/a.jpg"
+        self.manifest("a-sample", url, sha256(b"x"))
+        (self.manifests / "b-folder.json").mkdir()
+        self.assertEqual(self.fetch(LocalOpener({url: self.museum_file("a.jpg", b"x")})), 1)
+
     def test_a_connection_cut_in_the_body_stops_with_a_message(self):
         url = "https://museum.example/a.jpg"
         self.manifest("a-sample", url, sha256(b"x"))
@@ -363,13 +380,35 @@ class ManifestTest(Folders):
                 {"width_mm": float("nan")},
             ],
             "height_mm": [{"height_mm": -1}, {"height_mm": float("inf")}, {"height_mm": None}],
+            "date": [{"date": 1860}, {"date": "d" * 4097}],
+            "medium": [{"medium": None}],
+            "institution": [{"institution": ["a museum"]}],
+            "accession_number": [{"accession_number": 1942.647}],
+            "credit_line": [{"credit_line": {"text": "a gift"}}],
+            "licence": [{"licence": True}],
+            "image URL": [
+                {"image_url": "https://m.example/a picture.jpg"},
+                {"image_url": "https://m.example/peinture-\u00e9t\u00e9.jpg"},
+                {"image_url": "https://m.example/" + "a" * 4096 + ".jpg"},
+            ],
         }
         for field, extras in cases.items():
             for extra in extras:
                 with self.subTest(extra=extra):
                     path = self.manifest("a-sample", url, sha, **extra)
                     self.assertIn(field, self.refused(path))
-        for extra in ({"title": "t" * 4096}, {"width_mm": 20000}, {"height_mm": 0.5}):
+        # A lone surrogate, which JSON can spell but UTF-8 cannot.
+        path = self.manifest("a-sample", url, sha, title="x")
+        record = path.read_text(encoding="utf-8")
+        path.write_text(record.replace('"title": "x"', '"title": "\\ud800"'), encoding="utf-8")
+        self.assertIn("title", self.refused(path))
+        for extra in (
+            {"title": "t" * 4096},
+            {"width_mm": 20000},
+            {"height_mm": 0.5},
+            {"date": "d" * 4096},
+            {"medium": ""},
+        ):
             with self.subTest(extra=extra):
                 path = self.manifest("a-sample", url, sha, **extra)
                 self.assertEqual(fetch_samples.load_manifest(path).id, "a-sample")

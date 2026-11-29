@@ -99,6 +99,7 @@
 #include <QUrl>
 #include <QVariant>
 #include <QWidget>
+#include <QtLogging>
 
 #include <algorithm>
 #include <cstddef>
@@ -1076,6 +1077,9 @@ TEST_CASE("Sample paintings: with no manifest to list, Add sample painting is di
     register_samples(window, folder, folder);
     QAction* action = add_sample_action(window);
     CHECK_FALSE(action->isEnabled());
+    // Why it is greyed (the code review): not what it would do.
+    INFO("its status tip: " << action->statusTip().toStdString());
+    CHECK(action->statusTip().startsWith(QStringLiteral("No sample paintings to offer")));
     REQUIRE(action->menu() != nullptr);
     CHECK(action->menu()->objectName() == QStringLiteral("sample_paintings_menu"));
     CHECK(sample_items(*action->menu()).empty());
@@ -1286,6 +1290,37 @@ TEST_CASE("Sample paintings: at most 64 manifests are read, the first in file-na
     MainWindow window;
     register_samples(window, folder, folder);
     CHECK(item_ids(samples_menu(window)) == first_64);
+}
+
+// The code review: the folder is read each time Works or the submenu opens, and a manifest left
+// out is logged once a run, not each time.
+TEST_CASE("Sample paintings: a manifest left out is logged once, however often the menu opens",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    const fs::path folder = cs::ui::test::fresh_out_folder("sample-paintings-logged-once");
+    copy_test_sample(folder);
+    write_file(folder / "broken.json", "{\"id\": \"broken\",");
+    static std::vector<std::string> lines;
+    lines.clear();
+    struct Restore {
+        QtMessageHandler previous;
+        ~Restore() { qInstallMessageHandler(previous); }
+    } const restore{
+        qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& message) {
+            lines.push_back(message.toStdString());
+        })};
+    MainWindow window;
+    register_samples(window, folder, folder);
+    for (int i = 0; i < 3; ++i) {
+        reread(samples_menu(window));
+    }
+    CHECK(item_ids(samples_menu(window)) == std::vector<std::string>{"test-sample"});
+    const auto about_broken =
+        std::count_if(lines.begin(), lines.end(), [](const std::string& line) {
+            return line.find("broken.json") != std::string::npos;
+        });
+    INFO("logged:\n" << Catch::Detail::stringify(lines));
+    CHECK(about_broken == 1);
 }
 
 // ==== Choosing a sample =======================================================================
@@ -1555,6 +1590,38 @@ TEST_CASE("Sample paintings: an image that is not the manifest's is refused with
 
     CHECK(window.document() == before);
     CHECK(window.history().undo_count() == steps);
+    CHECK(file_names(window.assets_folder()).empty());
+}
+
+// The code review: an image that is there but cannot be read is refused as unreadable, not as
+// another image, since downloading it again would not help. Skipped where a file without
+// permissions can still be read (as root, or on Windows).
+TEST_CASE("Sample paintings: an image that cannot be read is refused as unreadable, and nothing is "
+          "added or stored",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    const fs::path folder = cs::ui::test::fresh_out_folder("sample-paintings-unreadable");
+    copy_test_sample(folder);
+    const fs::path image = folder / "test-sample.png";
+    const auto readable_again = [&image] {
+        fs::permissions(image, fs::perms::owner_read | fs::perms::owner_write);
+    };
+    fs::permissions(image, fs::perms::none);
+    if (QFile probe(qstring(image)); probe.open(QIODevice::ReadOnly)) {
+        readable_again();
+        SKIP("a file without permissions can still be read here");
+    }
+    MainWindow window;
+    register_samples(window, folder, folder);
+    build_room(window);
+    const doc::Document before = window.document();
+
+    const std::vector<SeenModal> seen = choose_refused(window, "test-sample");
+    readable_again();
+    check_one_message(seen);
+    CHECK_THAT(seen[0].text, Catch::Matchers::ContainsSubstring("cannot be read"));
+    CHECK_THAT(seen[0].text, !Catch::Matchers::ContainsSubstring(fetch_script.toStdString()));
+    CHECK(window.document() == before);
     CHECK(file_names(window.assets_folder()).empty());
 }
 

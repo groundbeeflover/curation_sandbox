@@ -11,8 +11,9 @@ loads them from museum servers (docs/adr/0004-catalogue.md); this script is how 
 
 An image already there with the right hash is skipped; one with the wrong hash is downloaded
 again. The script stops, with a message saying which sample and why, on a manifest it cannot
-use (or one the app would leave out of its menu), a URL that is not https (redirects included), a failed download, an image larger than
-MAX_IMAGE_BYTES, or an image whose hash is not the manifest's; nothing is written for that image.
+use (or one the app would leave out of its menu), a URL that is not https (redirects included),
+a failed download, an image larger than MAX_IMAGE_BYTES, or an image whose hash is not the
+manifest's; nothing is written for that image.
 A download is written to a temporary file and renamed once its hash is checked. Standard library
 only.
 """
@@ -20,6 +21,7 @@ only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import http.client
 import json
@@ -52,7 +54,12 @@ USER_AGENT = "fetch-samples/1 (Python urllib)"
 MAX_TEXT_BYTES = 4096
 MAX_SIDE_MM = 20000
 
+# The fields the app copies into the work when they are there.
+OPTIONAL_TEXT = ("date", "medium", "institution", "accession_number", "credit_line", "licence")
+
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+# What the app's strict URL parser takes without question: printable ASCII, no spaces.
+URL_PATTERN = re.compile(r"[!-~]{1,%d}" % MAX_TEXT_BYTES)
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 EXTENSIONS = (".jpg", ".jpeg", ".png")
 
@@ -74,6 +81,16 @@ class Sample:
         return self.id + path[path.rfind(".") :]
 
 
+def is_text(value: object) -> bool:
+    """A string of at most MAX_TEXT_BYTES of UTF-8; a lone surrogate (from JSON) is none."""
+    if not isinstance(value, str):
+        return False
+    try:
+        return len(value.encode("utf-8")) <= MAX_TEXT_BYTES
+    except UnicodeEncodeError:
+        return False
+
+
 def https_url(url: str) -> bool:
     parts = urllib.parse.urlsplit(url)
     return parts.scheme == "https" and bool(parts.hostname)
@@ -82,11 +99,17 @@ def https_url(url: str) -> bool:
 def load_manifest(path: Path) -> Sample:
     """The sample a manifest describes; FetchError when it cannot be used."""
     name = path.name
-    if path.stat().st_size > MAX_MANIFEST_BYTES:
-        raise FetchError(f"{name}: larger than {MAX_MANIFEST_BYTES} bytes")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
+        if path.stat().st_size > MAX_MANIFEST_BYTES:
+            raise FetchError(f"{name}: larger than {MAX_MANIFEST_BYTES} bytes")
+        content = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise FetchError(f"{name}: cannot be read: {e}") from None
+    except UnicodeDecodeError as e:
+        raise FetchError(f"{name}: not JSON in UTF-8: {e}") from None
+    try:
+        data = json.loads(content)
+    except (json.JSONDecodeError, RecursionError) as e:
         raise FetchError(f"{name}: not JSON in UTF-8: {e}") from None
     if not isinstance(data, dict):
         raise FetchError(f"{name}: not a JSON object")
@@ -95,21 +118,28 @@ def load_manifest(path: Path) -> Sample:
         raise FetchError(f"{name}: id must be 1 to 64 of a-z, 0-9 and '-', not {sample_id!r}")
     if path.stem != sample_id:
         raise FetchError(f"{name}: the file is named after its id, {sample_id!r}")
-    if not isinstance(url, str) or not https_url(url):
-        raise FetchError(f"{name}: the image URL is not https: {url!r}")
+    if not isinstance(url, str) or not URL_PATTERN.fullmatch(url) or not https_url(url):
+        raise FetchError(
+            f"{name}: the image URL is not https, or not 1 to {MAX_TEXT_BYTES} printable ASCII "
+            f"characters without spaces: {url!r}"
+        )
     if not urllib.parse.urlsplit(url).path.endswith(EXTENSIONS):
         raise FetchError(f"{name}: the image URL does not end in {', '.join(EXTENSIONS)}: {url}")
     if not isinstance(sha256, str) or not SHA256_PATTERN.fullmatch(sha256):
         raise FetchError(f"{name}: image_sha256 is not 64 lowercase hexadecimal digits")
-    # What the app needs to list the sample too, so that a manifest it would leave out fails here
+    # What the app needs to list the sample too (read_manifest in
+    # libs/ui/src/features/sample_paintings.cpp), so that a manifest it would leave out fails here
     # rather than vanishing from the menu.
     artist = data.get("artist")
     for field, value in (
         ("title", data.get("title")),
         ("artist.name", artist.get("name") if isinstance(artist, dict) else None),
     ):
-        if not isinstance(value, str) or not value or len(value.encode()) > MAX_TEXT_BYTES:
+        if not is_text(value) or not value:
             raise FetchError(f"{name}: {field} must be text of 1 to {MAX_TEXT_BYTES} bytes")
+    for field in OPTIONAL_TEXT:
+        if field in data and not is_text(data[field]):
+            raise FetchError(f"{name}: {field} must be text of at most {MAX_TEXT_BYTES} bytes")
     for field in ("width_mm", "height_mm"):
         value = data.get(field)
         if (
@@ -122,7 +152,7 @@ def load_manifest(path: Path) -> Sample:
 
 
 def load_manifests(folder: Path) -> list[Sample]:
-    paths = sorted(folder.glob("*.json"))
+    paths = sorted(path for path in folder.glob("*.json") if path.is_file())
     if not paths:
         raise FetchError(f"no manifests (*.json) in {folder}")
     if len(paths) > MAX_SAMPLES:
@@ -175,7 +205,10 @@ def download(sample: Sample, destination: Path, opener: Opener, max_bytes: int) 
     # Written beside the image and renamed once whole and checked. Made with the umask's
     # permissions, as any other file the user writes; never through a link left at its name.
     part = destination.with_name(f".{destination.name}.{os.getpid()}.part")
-    part.unlink(missing_ok=True)
+    try:
+        part.unlink(missing_ok=True)
+    except OSError as e:  # a folder at the name, say
+        raise FetchError(f"{sample.id}: cannot write {part}: {e}") from None
     try:
         try:
             out = part.open("xb")  # exclusive: fails on anything left at the name, links too
@@ -211,7 +244,9 @@ def download(sample: Sample, destination: Path, opener: Opener, max_bytes: int) 
         except OSError as e:
             raise FetchError(f"{sample.id}: cannot write {destination}: {e}") from None
     finally:
-        part.unlink(missing_ok=True)
+        # Never in place of the error that brought it here.
+        with contextlib.suppress(OSError):
+            part.unlink(missing_ok=True)
     return size
 
 

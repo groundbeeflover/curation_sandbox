@@ -33,6 +33,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -54,12 +55,15 @@
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
+#include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace cs::ui {
@@ -169,11 +173,22 @@ std::optional<std::string> image_extension(const std::string& url_text) {
     return std::nullopt;
 }
 
-// The sample a manifest describes, or nothing when it cannot be used (the reason is logged).
-std::optional<Sample> read_manifest(const fs::path& path) {
+// The manifests already said to be left out, with why: the folder is read each time a menu opens,
+// and each is logged once a run.
+using Logged = std::set<std::string>;
+
+void log_once(Logged& logged, const QString& name, const char* why) {
+    const std::string line = name.toStdString() + ": " + why;
+    if (logged.insert(line).second) {
+        qWarning("Sample painting %s left out", line.c_str());
+    }
+}
+
+// The sample a manifest describes, or nothing when it cannot be used (the reason is logged once).
+std::optional<Sample> read_manifest(const fs::path& path, Logged& logged) {
     const QString name = QString::fromStdU16String(path.filename().u16string());
-    const auto refuse = [&name](const char* why) {
-        qWarning("Sample painting %s left out: %s", qUtf8Printable(name), why);
+    const auto refuse = [&name, &logged](const char* why) {
+        log_once(logged, name, why);
         return std::nullopt;
     };
     QFile file(QString::fromStdU16String(path.u16string()));
@@ -247,7 +262,7 @@ double long_side_mm(const Sample& sample) {
 // The samples of a folder's manifests (*.json): at most max_samples, the first in order of file
 // name, then sorted from the smallest to the largest by their long side (equal ones in order of
 // file name), so that a curator picks a small one and a large one at a glance.
-std::vector<Sample> read_samples(const fs::path& manifests) {
+std::vector<Sample> read_samples(const fs::path& manifests, Logged& logged) {
     std::vector<fs::path> files;
     std::error_code error;
     fs::directory_iterator entries(manifests, error);
@@ -267,31 +282,31 @@ std::vector<Sample> read_samples(const fs::path& manifests) {
     std::vector<Sample> samples;
     for (const fs::path& file : files) {
         try {
-            if (std::optional<Sample> sample = read_manifest(file)) {
+            if (std::optional<Sample> sample = read_manifest(file, logged)) {
                 samples.push_back(std::move(*sample));
             }
         } catch (const std::exception& e) {
             // A name std::filesystem cannot convert (not valid UTF-8, or UTF-16 on Windows).
-            qWarning("A sample painting's manifest left out: %s", e.what());
+            log_once(logged, QStringLiteral("(a manifest)"), e.what());
         }
     }
     std::ranges::stable_sort(samples, {}, long_side_mm);
     return samples;
 }
 
-// Whether a file's SHA-256 is `expected`. Reads at most max_texture_file_bytes, more than
-// store_image would take.
-bool has_sha256(const fs::path& path, const std::string& expected) {
+// Whether a file's SHA-256 is `expected`, or why it cannot be read. Reads at most
+// max_texture_file_bytes, more than store_image would take: a larger file is not the image.
+std::variant<bool, QString> has_sha256(const fs::path& path, const std::string& expected) {
     QFile file(QString::fromStdU16String(path.u16string()));
     if (!file.open(QIODevice::ReadOnly)) {
-        return false;
+        return file.errorString();
     }
     QCryptographicHash hash(QCryptographicHash::Sha256);
     std::uintmax_t total = 0;
     while (!file.atEnd()) {
         const QByteArray chunk = file.read(hash_chunk_bytes);
         if (chunk.isEmpty()) {
-            return false; // a read error
+            return file.errorString(); // a read error
         }
         total += static_cast<std::uintmax_t>(chunk.size());
         if (total > assets::max_texture_file_bytes) {
@@ -444,12 +459,18 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
                             "source folder to download it again.")
                  .arg(title, fetch_command));
     };
-    bool matches = false;
+    std::variant<bool, QString> matches;
     {
         const Busy busy;
         matches = has_sha256(image, sample.image_sha256);
     }
-    if (!matches) {
+    if (const QString* error = std::get_if<QString>(&matches)) {
+        // Downloading it again would not help: it is there but cannot be read.
+        warn(window, cannot_add,
+             MainWindow::tr("The image of “%1” cannot be read: %2").arg(title, *error));
+        return;
+    }
+    if (!std::get<bool>(matches)) {
         warn_changed();
         return;
     }
@@ -506,10 +527,16 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
 
 // Lists the samples in the submenu again, each enabled when its image is there.
 void fill(MainWindow& window, QAction& item, QMenu& menu, const fs::path& manifests,
-          const fs::path& images) {
+          const fs::path& images, Logged& logged) {
     menu.clear(); // deletes the items it made
-    const std::vector<Sample> samples = read_samples(manifests);
+    const std::vector<Sample> samples = read_samples(manifests, logged);
     item.setEnabled(!samples.empty());
+    if (samples.empty()) {
+        item.setStatusTip(
+            MainWindow::tr("No sample paintings to offer: no manifest in %1 can be read")
+                .arg(QDir::toNativeSeparators(QString::fromStdU16String(manifests.u16string()))));
+        return;
+    }
     qsizetype missing = 0;
     for (const Sample& sample : samples) {
         QAction* action = menu.addAction(item_text(sample));
@@ -557,8 +584,9 @@ void register_sample_paintings_from(MainWindow& window, const fs::path& manifest
     item->setMenu(menu);
     // Read again whenever Works or the submenu opens, so that images downloaded while the app runs
     // are offered.
-    const auto refresh = [&window, item, menu, manifests, images] {
-        fill(window, *item, *menu, manifests, images);
+    const auto logged = std::make_shared<Logged>();
+    const auto refresh = [&window, item, menu, manifests, images, logged] {
+        fill(window, *item, *menu, manifests, images, *logged);
     };
     refresh();
     QObject::connect(works, &QMenu::aboutToShow, menu, refresh);
