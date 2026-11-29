@@ -43,6 +43,7 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QString>
+#include <QStringList>
 #include <QTextDocument>
 #include <QUrl>
 
@@ -52,6 +53,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <initializer_list>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -237,7 +239,14 @@ std::optional<Sample> read_manifest(const fs::path& path) {
     return sample;
 }
 
-// The samples of a folder's manifests (*.json), in order of file name; at most max_samples.
+// The long side of a sample, which the menu sorts by.
+double long_side_mm(const Sample& sample) {
+    return std::max(sample.width_mm, sample.height_mm);
+}
+
+// The samples of a folder's manifests (*.json): at most max_samples, the first in order of file
+// name, then sorted from the smallest to the largest by their long side (equal ones in order of
+// file name), so that a curator picks a small one and a large one at a glance.
 std::vector<Sample> read_samples(const fs::path& manifests) {
     std::vector<fs::path> files;
     std::error_code error;
@@ -266,6 +275,7 @@ std::vector<Sample> read_samples(const fs::path& manifests) {
             qWarning("A sample painting's manifest left out: %s", e.what());
         }
     }
+    std::ranges::stable_sort(samples, {}, long_side_mm);
     return samples;
 }
 
@@ -294,9 +304,16 @@ bool has_sha256(const fs::path& path, const std::string& expected) {
 
 // ---- The menu --------------------------------------------------------------------------------
 
-// A menu item's text shows '&' only as "&&"; a single one marks a mnemonic.
+// A menu item's text shown as written: '&' doubled, since a single one marks a mnemonic, and
+// control characters made spaces, since a tab starts the text of a shortcut.
 QString menu_text(const std::string& text) {
-    return QString::fromStdString(text).replace(QLatin1Char('&'), QStringLiteral("&&"));
+    QString shown = QString::fromStdString(text);
+    for (QChar& c : shown) {
+        if (c.category() == QChar::Other_Control) {
+            c = QLatin1Char(' ');
+        }
+    }
+    return shown.replace(QLatin1Char('&'), QStringLiteral("&&"));
 }
 
 // Millimetres as centimetres, to the millimetre: 400 gives "40", 181 gives "18.1".
@@ -306,18 +323,51 @@ QString centimetres(double mm, const QLocale& locale) {
     return locale.toString(rounded_mm / 10.0, 'f', whole ? 0 : 1);
 }
 
-// "Title, Artist (W × H cm)".
-QString item_text(const Sample& sample) {
+// The unframed size, height first as museums print it: "22.8 × 18 cm".
+QString size_text(const Sample& sample) {
     QLocale locale;
     locale.setNumberOptions(QLocale::OmitGroupSeparator);
-    return MainWindow::tr("%1, %2 (%3 × %4 cm)")
-        .arg(menu_text(sample.title), menu_text(sample.artist),
-             centimetres(sample.width_mm, locale), centimetres(sample.height_mm, locale));
+    return MainWindow::tr("%1 × %2 cm")
+        .arg(centimetres(sample.height_mm, locale), centimetres(sample.width_mm, locale));
 }
 
-// A tooltip shown as written: Qt reads markup in a tooltip that looks like rich text.
+// "“Title”, Artist (H × W cm)": quoted, so that a title with commas does not run into the artist.
+QString item_text(const Sample& sample) {
+    return MainWindow::tr("“%1”, %2 (%3)")
+        .arg(menu_text(sample.title), menu_text(sample.artist), size_text(sample));
+}
+
+// What the tips of a fetched sample say: "Oil on canvas, 1835. Cleveland Museum of Art, 1942.647.
+// Height × width, unframed." Empty fields are left out.
+QString source_text(const Sample& sample) {
+    const auto joined = [](std::initializer_list<const std::string*> fields) {
+        QStringList kept;
+        for (const std::string* field : fields) {
+            if (!field->empty()) {
+                kept << QString::fromStdString(*field);
+            }
+        }
+        return kept.join(QStringLiteral(", "));
+    };
+    QString made = joined({&sample.medium, &sample.date});
+    if (!made.isEmpty()) {
+        made[0] = made[0].toUpper(); // "oil on canvas", as some museums write it
+    }
+    QStringList sentences;
+    for (const QString& sentence :
+         {made, joined({&sample.institution, &sample.accession_number})}) {
+        if (!sentence.isEmpty()) {
+            sentences << sentence + QLatin1Char('.');
+        }
+    }
+    sentences << MainWindow::tr("Height × width, unframed.");
+    return sentences.join(QLatin1Char(' '));
+}
+
+// A tooltip shown as written, on one line: Qt reads markup in a tooltip that looks like rich text,
+// and wraps a rich one narrowly.
 QString plain_tooltip(const QString& text) {
-    return Qt::convertFromPlainText(text, Qt::WhiteSpaceNormal);
+    return Qt::convertFromPlainText(text, Qt::WhiteSpacePre);
 }
 
 // ---- Choosing a sample -----------------------------------------------------------------------
@@ -343,8 +393,14 @@ class Busy {
 };
 
 QString not_fetched_tip() {
-    return MainWindow::tr("Its image is not downloaded yet: run %1 in the source folder")
+    return MainWindow::tr(
+               "Not downloaded yet: run %1 in the source folder, then open this menu again")
         .arg(fetch_command);
+}
+
+QString about_samples() {
+    return MainWindow::tr("Hangs a painting from a museum's open-access collection at its true "
+                          "size, beside the others on wall A");
 }
 
 void add_sample(MainWindow& window, const Sample& sample, const fs::path& images) {
@@ -361,7 +417,10 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
     const fs::path image = sample.image_in(images);
     std::error_code error;
     if (!fs::is_regular_file(image, error)) {
-        warn(window, cannot_add, MainWindow::tr("“%1”: %2").arg(title, not_fetched_tip()));
+        warn(window, cannot_add,
+             MainWindow::tr("The image of “%1” is not downloaded: run %2 in the source folder, "
+                            "then choose it again.")
+                 .arg(title, fetch_command));
         return;
     }
     const double width_m = sample.width_mm / 1000.0;
@@ -377,12 +436,12 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
         return;
     }
     // Checked before it is stored, so that an image that is not the sample's leaves no copy; and
-    // after, in case it changed in between.
+    // after, in case it changed in between (then its copy stays in the assets folder, named by
+    // nothing).
     const auto warn_changed = [&] {
         warn(window, cannot_add,
-             MainWindow::tr("The image of “%1” is not the one its manifest names: it was changed "
-                            "after it was downloaded. Run %2 in the source folder to download it "
-                            "again.")
+             MainWindow::tr("The image of “%1” is not the one the museum published. Run %2 in the "
+                            "source folder to download it again.")
                  .arg(title, fetch_command));
     };
     bool matches = false;
@@ -435,8 +494,10 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
             const Busy busy; // the image goes to the GPU
             window.commit(std::move(added.transaction));
         }
+        // Add spot is not named: it lights the painting Add painting hung last, when there is one.
         window.statusBar()->showMessage(
-            MainWindow::tr("“%1” hangs on wall A, at its true size").arg(title),
+            MainWindow::tr("“%1” hangs on wall A at its true size, %2 unframed")
+                .arg(title, size_text(sample)),
             passing_message_ms);
     } catch (const std::exception& e) {
         warn(window, cannot_add, QString::fromUtf8(e.what()));
@@ -449,16 +510,13 @@ void fill(MainWindow& window, QAction& item, QMenu& menu, const fs::path& manife
     menu.clear(); // deletes the items it made
     const std::vector<Sample> samples = read_samples(manifests);
     item.setEnabled(!samples.empty());
+    qsizetype missing = 0;
     for (const Sample& sample : samples) {
         QAction* action = menu.addAction(item_text(sample));
         action->setData(QString::fromStdString(sample.id));
         std::error_code error;
         if (fs::is_regular_file(sample.image_in(images), error)) {
-            const QString source =
-                MainWindow::tr("%1, %2. %3, %4")
-                    .arg(QString::fromStdString(sample.medium), QString::fromStdString(sample.date),
-                         QString::fromStdString(sample.institution),
-                         QString::fromStdString(sample.accession_number));
+            const QString source = source_text(sample);
             action->setStatusTip(source);
             action->setToolTip(plain_tooltip(source));
             QObject::connect(action, &QAction::triggered, &window,
@@ -470,8 +528,18 @@ void fill(MainWindow& window, QAction& item, QMenu& menu, const fs::path& manife
             action->setEnabled(false);
             action->setStatusTip(tip);
             action->setToolTip(plain_tooltip(tip));
+            ++missing;
         }
     }
+    // Said on the item that opens the submenu too, whose status tip shows whether the keyboard or
+    // the mouse is on it: those styles also skip a disabled item with the arrow keys.
+    item.setStatusTip(missing == 0
+                          ? about_samples()
+                          : MainWindow::tr("%1 of %2 sample images are not downloaded: run %3 in "
+                                           "the source folder, then open this menu again")
+                                .arg(missing)
+                                .arg(static_cast<qsizetype>(samples.size()))
+                                .arg(fetch_command));
 }
 
 } // namespace
@@ -483,8 +551,6 @@ void register_sample_paintings_from(MainWindow& window, const fs::path& manifest
     QMenu* works = window.add_menu(MainWindow::tr("&Works"), works_menu_order);
     QAction* item =
         window.add_menu_item(works, add_sample_order, MainWindow::tr("Add &sample painting"));
-    item->setStatusTip(MainWindow::tr("Hangs a painting from a museum's open-access collection at "
-                                      "its true size, beside the others on wall A"));
     auto* menu = new QMenu(works);
     menu->setObjectName(QStringLiteral("sample_paintings_menu"));
     menu->setToolTipsVisible(true);

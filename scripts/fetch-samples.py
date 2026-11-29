@@ -11,7 +11,7 @@ loads them from museum servers (docs/adr/0004-catalogue.md); this script is how 
 
 An image already there with the right hash is skipped; one with the wrong hash is downloaded
 again. The script stops, with a message saying which sample and why, on a manifest it cannot
-use, a URL that is not https (redirects included), a failed download, an image larger than
+use (or one the app would leave out of its menu), a URL that is not https (redirects included), a failed download, an image larger than
 MAX_IMAGE_BYTES, or an image whose hash is not the manifest's; nothing is written for that image.
 A download is written to a temporary file and renamed once its hash is checked. Standard library
 only.
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -45,6 +46,11 @@ TIMEOUT_S = 60
 CHUNK_BYTES = 1024 * 1024
 # A generic name: the request says nothing about who runs it.
 USER_AGENT = "fetch-samples/1 (Python urllib)"
+
+# The app's bounds (libs/ui/src/features/sample_paintings.cpp): a string the project file holds,
+# and the largest side Add painting takes, 20 m.
+MAX_TEXT_BYTES = 4096
+MAX_SIDE_MM = 20000
 
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
@@ -80,7 +86,7 @@ def load_manifest(path: Path) -> Sample:
         raise FetchError(f"{name}: larger than {MAX_MANIFEST_BYTES} bytes")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
         raise FetchError(f"{name}: not JSON in UTF-8: {e}") from None
     if not isinstance(data, dict):
         raise FetchError(f"{name}: not a JSON object")
@@ -95,6 +101,23 @@ def load_manifest(path: Path) -> Sample:
         raise FetchError(f"{name}: the image URL does not end in {', '.join(EXTENSIONS)}: {url}")
     if not isinstance(sha256, str) or not SHA256_PATTERN.fullmatch(sha256):
         raise FetchError(f"{name}: image_sha256 is not 64 lowercase hexadecimal digits")
+    # What the app needs to list the sample too, so that a manifest it would leave out fails here
+    # rather than vanishing from the menu.
+    artist = data.get("artist")
+    for field, value in (
+        ("title", data.get("title")),
+        ("artist.name", artist.get("name") if isinstance(artist, dict) else None),
+    ):
+        if not isinstance(value, str) or not value or len(value.encode()) > MAX_TEXT_BYTES:
+            raise FetchError(f"{name}: {field} must be text of 1 to {MAX_TEXT_BYTES} bytes")
+    for field in ("width_mm", "height_mm"):
+        value = data.get(field)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not 0 < value <= MAX_SIDE_MM
+        ):
+            raise FetchError(f"{name}: {field} must be a number above 0, at most {MAX_SIDE_MM}")
     return Sample(sample_id, url, sha256)
 
 
@@ -174,7 +197,7 @@ def download(sample: Sample, destination: Path, opener: Opener, max_bytes: int) 
                             raise FetchError(f"{where}: more than the {max_bytes} bytes allowed")
                         digest.update(chunk)
                         out.write(chunk)
-            except (urllib.error.URLError, OSError, ValueError) as e:
+            except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as e:
                 raise FetchError(f"{where}: the download failed: {e}") from None
         actual = digest.hexdigest()
         if actual != sample.image_sha256:
@@ -207,7 +230,11 @@ def fetch(
     for sample in samples:
         destination = out / sample.image_name
         if destination.is_file():
-            if sha256_of(destination) == sample.image_sha256:
+            # Hashed only when no larger than a download may be: a larger file cannot be the image.
+            if (
+                destination.stat().st_size <= max_bytes
+                and sha256_of(destination) == sample.image_sha256
+            ):
                 log(f"{sample.id}: already there")
                 continue
             log(f"{sample.id}: {destination.name} does not match its hash; downloading it again")

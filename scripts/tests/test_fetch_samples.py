@@ -6,6 +6,7 @@ files by a stand-in opener.
 
 import datetime
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -13,6 +14,7 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 from pathlib import Path
 
@@ -86,7 +88,9 @@ class Folders(unittest.TestCase):
 
     def manifest(self, sample_id: str, url: str, image_sha256: str, **extra) -> Path:
         path = self.manifests / f"{sample_id}.json"
-        record = {"id": sample_id, "image_url": url, "image_sha256": image_sha256, **extra}
+        record = {"id": sample_id, "image_url": url, "image_sha256": image_sha256}
+        record |= {"title": "A Sample", "artist": {"name": "An Artist"}}
+        record |= {"width_mm": 400, "height_mm": 300, **extra}
         path.write_text(json.dumps(record), encoding="utf-8")
         return path
 
@@ -136,6 +140,23 @@ class FetchTest(Folders):
         self.assertEqual(opener.requests, [url])
         self.assertEqual((self.out / "a-sample.jpg").read_bytes(), data)
 
+    def test_an_image_there_larger_than_the_bound_is_downloaded_again_unhashed(self):
+        data = bytes(1000)
+        url = "https://museum.example/a.jpg"
+        self.manifest("a-sample", url, sha256(data))
+        self.out.mkdir()
+        (self.out / "a-sample.jpg").write_bytes(bytes(1001))
+        hashed = []
+        real = fetch_samples.sha256_of
+        fetch_samples.sha256_of = lambda path: hashed.append(path) or real(path)
+        try:
+            opener = LocalOpener({url: self.museum_file("a.jpg", data)})
+            self.assertEqual(self.fetch(opener, max_bytes=1000), 1)
+        finally:
+            fetch_samples.sha256_of = real
+        self.assertEqual(hashed, [])
+        self.assertEqual((self.out / "a-sample.jpg").read_bytes(), data)
+
     def test_stops_on_a_hash_mismatch_and_writes_nothing(self):
         url = "https://museum.example/a.jpg"
         expected = sha256(b"the image the manifest names")
@@ -174,6 +195,20 @@ class FetchTest(Folders):
         self.manifest("a-sample", url, sha256(b"x"))
         with self.assertRaises(FetchError) as caught:
             self.fetch(LocalOpener({}))
+        self.assertIn("a-sample", str(caught.exception))
+        self.assertIn("download failed", str(caught.exception))
+        self.assertEqual(self.out_names(), [])
+
+    def test_a_connection_cut_in_the_body_stops_with_a_message(self):
+        url = "https://museum.example/a.jpg"
+        self.manifest("a-sample", url, sha256(b"x"))
+
+        class Cut(Response):
+            def read(self, size=-1):
+                raise http.client.IncompleteRead(b"par", 10)
+
+        with self.assertRaises(FetchError) as caught:
+            self.fetch(lambda request, timeout=None: Cut(b"", url))
         self.assertIn("a-sample", str(caught.exception))
         self.assertIn("download failed", str(caught.exception))
         self.assertEqual(self.out_names(), [])
@@ -307,6 +342,37 @@ class ManifestTest(Folders):
         self.assertIn("not JSON", self.refused(path))
         path.write_text(" " * (fetch_samples.MAX_MANIFEST_BYTES + 1), encoding="utf-8")
         self.assertIn("larger than", self.refused(path))
+        # Nesting deep enough for json's recursion limit: about 1000 levels before Python 3.12,
+        # within the size bound; more than the bound allows from 3.12.
+        path.write_text("[]", encoding="utf-8")
+        with unittest.mock.patch.object(fetch_samples.json, "loads", side_effect=RecursionError):
+            self.assertIn("not JSON", self.refused(path))
+
+    def test_a_manifest_the_app_would_leave_out_is_refused(self):
+        # The app lists a sample only with a title and an artist's name, each of 1 to 4096 bytes,
+        # and sides above 0 and at most 20 m (libs/ui/src/features/sample_paintings.cpp).
+        url, sha = "https://m.example/a.jpg", "0" * 64
+        cases = {
+            "title": [{"title": ""}, {"title": 7}, {"title": "t" * 4097}],
+            "artist.name": [{"artist": "An Artist"}, {"artist": {"name": ""}}, {"artist": {}}],
+            "width_mm": [
+                {"width_mm": 0},
+                {"width_mm": 20001},
+                {"width_mm": "400"},
+                {"width_mm": True},
+                {"width_mm": float("nan")},
+            ],
+            "height_mm": [{"height_mm": -1}, {"height_mm": float("inf")}, {"height_mm": None}],
+        }
+        for field, extras in cases.items():
+            for extra in extras:
+                with self.subTest(extra=extra):
+                    path = self.manifest("a-sample", url, sha, **extra)
+                    self.assertIn(field, self.refused(path))
+        for extra in ({"title": "t" * 4096}, {"width_mm": 20000}, {"height_mm": 0.5}):
+            with self.subTest(extra=extra):
+                path = self.manifest("a-sample", url, sha, **extra)
+                self.assertEqual(fetch_samples.load_manifest(path).id, "a-sample")
 
 
 # ---- The committed samples ---------------------------------------------------------------------

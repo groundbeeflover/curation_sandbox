@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Sample paintings (#189, M1-50), from the issue's acceptance criteria and the owner's comment on
-// it: Works > Add sample painting lists the samples as "Title, Artist (W × H cm)"; choosing one
+// it: Works > Add sample painting lists the samples as "Title, Artist (W × H cm)" (shown as
+// "“Title”, Artist (H × W cm)", see below); choosing one
 // hangs it with editor::add_work_in_row at its true size beside the works on wall A, with its
 // title, artist, date and medium and the source FromCatalogue{id, image hash}, its image stored
 // with assets::store_image in window.assets_folder(); a sample whose image has not been fetched is
@@ -25,14 +26,22 @@
 //   letter or digit and is the file's stem; its title and artist.name are non-empty strings; every
 //   string is at most 4096 bytes of UTF-8; width_mm and height_mm are finite numbers > 0 and
 //   <= 20000; image_url starts with "https://" and its path ends with ".jpg", ".jpeg" or ".png";
-//   image_sha256 is 64 lowercase hexadecimal digits. At most 64 manifests are read, in file-name
-//   order. One that breaks a rule is left out, with no message box.
+//   image_sha256 is 64 lowercase hexadecimal digits. At most 64 manifests are read, the first in
+//   file-name order; the menu lists them from the smallest long side to the largest, equal ones
+//   in file-name order (the UX review: the set is chosen for its range of sizes). One that breaks
+//   a rule is left out, with no message box.
 // - A sample's image is <images>/<id>.<extension of image_url>; its item is disabled when the file
 //   does not exist. With no manifest listed, Add sample painting is disabled. The submenu, named
 //   "sample_paintings_menu", reads the folders again each time it is about to show.
-// - An item's data is its sample's id. Its text is "Title, Artist (W × H cm)", W and H in
+// - An item's data is its sample's id. Its text is "“Title”, Artist (H × W cm)", H and W in
 //   centimetres to one decimal with a trailing ".0" dropped, in QLocale()'s decimal separator, with
-//   no group separator; an '&' of the title or the artist doubled, so that it shows as '&'.
+//   no group separator; an '&' of the title or the artist doubled, so that it shows as '&', and a
+//   control character shown as a space. The UX review changed the criterion's "Title, Artist
+//   (W × H cm)": the title quoted, since titles hold commas ("The Artist's Wife, Ida Hammershøi,
+//   née Ilsted"), and the height first, as every museum prints a size. A fetched sample's tips say
+//   "Medium, date. Institution, accession number. Height × width, unframed.", leaving out empty
+//   fields. While any image is missing, Add sample painting's status tip says how many and names
+//   the script.
 // - Choosing a sample opens no modal and adds the work in one undo step; it refuses with a message
 //   box, adding and storing nothing, when there is no wall A, when wall A is full and when the
 //   image's bytes do not hash to image_sha256.
@@ -77,7 +86,11 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPoint>
 #include <QPointer>
+#include <QRect>
+#include <QStatusBar>
 #include <QString>
 #include <QTest>
 #include <QTimer>
@@ -301,11 +314,12 @@ QString cm_text(int mm) {
     return text;
 }
 
-// An item's text as a reader sees it (plain_text): "Title, Artist (W × H cm)", × being U+00D7.
+// An item's text as a reader sees it (plain_text): "“Title”, Artist (H × W cm)", × being U+00D7.
 std::string item_text(const QString& title, const QString& artist, int width_mm, int height_mm) {
     const QString times = QStringLiteral(" ") + QChar(0x00D7) + QStringLiteral(" ");
-    return (title + QStringLiteral(", ") + artist + QStringLiteral(" (") + cm_text(width_mm) +
-            times + cm_text(height_mm) + QStringLiteral(" cm)"))
+    return (QChar(0x201C) + title + QChar(0x201D) + QStringLiteral(", ") + artist +
+            QStringLiteral(" (") + cm_text(height_mm) + times + cm_text(width_mm) +
+            QStringLiteral(" cm)"))
         .toStdString();
 }
 
@@ -856,20 +870,21 @@ TEST_CASE("Sample paintings: the Works menu has Add sample painting after Add pa
     CHECK(action->isEnabled());
 }
 
-// Acceptance criteria: the submenu "lists the samples as 'Title, Artist (W × H cm)'"; the [ui]
-// criterion: "the submenu lists it". The test folder's manifests, in file-name order:
-// missing-sample (300 x 500 mm) and test-sample (400 x 300 mm). Each item holds its sample's id as
-// its data. Reading the folders again (aboutToShow) lists the same items, not each twice.
-TEST_CASE("Sample paintings: the submenu lists each manifest as 'Title, Artist (W x H cm)', in "
-          "file-name order, with its id as the item's data",
+// Acceptance criteria: the submenu "lists the samples as 'Title, Artist (W × H cm)'", shown as
+// "“Title”, Artist (H × W cm)" (the contract); the [ui] criterion: "the submenu lists it". The test
+// folder's manifests from the smallest long side: test-sample (400 x 300 mm), then missing-sample
+// (300 x 500 mm), though its file name comes first. Each item holds its sample's id as its data.
+// Reading the folders again (aboutToShow) lists the same items, not each twice.
+TEST_CASE("Sample paintings: the submenu lists each manifest as '“Title”, Artist (H x W cm)', the "
+          "smallest first, with its id as the item's data",
           "[ui]") {
     cs::ui::test::require_offscreen();
     MainWindow window;
     register_samples(window, test_samples(), test_samples());
-    const std::vector<std::string> ids{"missing-sample", "test-sample"};
+    const std::vector<std::string> ids{"test-sample", "missing-sample"};
     const std::vector<std::string> texts{
-        item_text(QStringLiteral("Missing Sample"), QStringLiteral("Curation Sandbox"), 300, 500),
-        item_text(QStringLiteral("Test Sample"), QStringLiteral("Curation Sandbox"), 400, 300)};
+        item_text(QStringLiteral("Test Sample"), QStringLiteral("Curation Sandbox"), 400, 300),
+        item_text(QStringLiteral("Missing Sample"), QStringLiteral("Curation Sandbox"), 300, 500)};
     {
         const QMenu& menu = samples_menu(window);
         CHECK(item_ids(menu) == ids);
@@ -882,11 +897,11 @@ TEST_CASE("Sample paintings: the submenu lists each manifest as 'Title, Artist (
     CHECK(item_texts(menu) == texts);
 }
 
-// The contract's sizes: W and H are width_mm / 10 and height_mm / 10 in centimetres, to one
+// The contract's sizes: H and W are height_mm / 10 and width_mm / 10 in centimetres, to one
 // decimal with a trailing ".0" dropped, in QLocale()'s decimal separator and with no group
 // separator (2000, never 2,000). The expected texts are built with the decimal separator of the
 // locale the test runs in, so they hold in any. 1 mm is the smallest whole size a manifest may give
-// and 20000 mm the largest.
+// and 20000 mm the largest. Listed from the smallest long side: Tiny, Small, Largest.
 TEST_CASE("Sample paintings: sizes show in centimetres to one decimal, '.0' dropped, with the "
           "locale's decimal separator and no group separator",
           "[ui]") {
@@ -905,23 +920,16 @@ TEST_CASE("Sample paintings: sizes show in centimetres to one decimal, '.0' drop
     register_samples(window, folder, folder);
     const QString artist = QStringLiteral("Curation Sandbox");
     CHECK(item_texts(samples_menu(window)) ==
-          std::vector<std::string>{item_text(QStringLiteral("Small"), artist, 181, 240),
-                                   item_text(QStringLiteral("Largest"), artist, 20000, 12345),
-                                   item_text(QStringLiteral("Tiny"), artist, 1, 9)});
-    // Spelled out for a locale whose decimal separator is '.': "18.1 × 24", "2000 × 1234.5",
-    // "0.1 × 0.9".
+          std::vector<std::string>{item_text(QStringLiteral("Tiny"), artist, 1, 9),
+                                   item_text(QStringLiteral("Small"), artist, 181, 240),
+                                   item_text(QStringLiteral("Largest"), artist, 20000, 12345)});
+    // Spelled out for a locale whose decimal separator is '.': "0.9 × 0.1", "24 × 18.1",
+    // "1234.5 × 2000".
     if (QLocale().decimalPoint() == QStringLiteral(".")) {
-        const QString times = QString(QChar(0x00D7));
         CHECK(item_texts(samples_menu(window)) ==
-              std::vector<std::string>{(QStringLiteral("Small, Curation Sandbox (18.1 ") + times +
-                                        QStringLiteral(" 24 cm)"))
-                                           .toStdString(),
-                                       (QStringLiteral("Largest, Curation Sandbox (2000 ") + times +
-                                        QStringLiteral(" 1234.5 cm)"))
-                                           .toStdString(),
-                                       (QStringLiteral("Tiny, Curation Sandbox (0.1 ") + times +
-                                        QStringLiteral(" 0.9 cm)"))
-                                           .toStdString()});
+              std::vector<std::string>{"“Tiny”, Curation Sandbox (0.9 × 0.1 cm)",
+                                       "“Small”, Curation Sandbox (24 × 18.1 cm)",
+                                       "“Largest”, Curation Sandbox (1234.5 × 2000 cm)"});
     }
 }
 
@@ -937,12 +945,30 @@ TEST_CASE("Sample paintings: an '&' in a title or an artist's name shows as '&'"
     MainWindow window;
     register_samples(window, folder, folder);
     const QAction* item = sample_item(samples_menu(window), "salt-and-pepper");
-    const QString times = QStringLiteral(" ") + QChar(0x00D7) + QStringLiteral(" ");
-    CHECK(item->text().toStdString() ==
-          (QStringLiteral("Salt && Pepper, Smith && Sons (40") + times + QStringLiteral("30 cm)"))
-              .toStdString());
+    CHECK(item->text().toStdString() == "“Salt && Pepper”, Smith && Sons (30 × 40 cm)");
     CHECK(cs::ui::test::plain_text(item->text()).toStdString() ==
           item_text(QStringLiteral("Salt & Pepper"), QStringLiteral("Smith & Sons"), 400, 300));
+}
+
+// The code review: a menu item's text reads a tab as the start of its shortcut's text, so a control
+// character of a title or an artist's name shows as a space; the work keeps the text as written.
+TEST_CASE("Sample paintings: a control character in a title or an artist's name shows as a space",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    const fs::path folder = cs::ui::test::fresh_out_folder("sample-paintings-control");
+    copy_test_sample(folder);
+    write_manifest(folder, "test-sample",
+                   with_artist_name(
+                       with(test_manifest(), QStringLiteral("title"), QStringLiteral("Tab\there")),
+                       QStringLiteral("Line\nbreak")));
+    MainWindow window;
+    register_samples(window, folder, folder);
+    const QAction* item = sample_item(samples_menu(window), "test-sample");
+    CHECK(item->text().toStdString() == "“Tab here”, Line break (30 × 40 cm)");
+    build_room(window);
+    const doc::Uuid work = choose_sample(window, "test-sample");
+    CHECK(window.document().find_work(work)->title == "Tab\there");
+    CHECK(window.document().find_work(work)->artist == "Line\nbreak");
 }
 
 // Acceptance criteria: "A sample whose image has not been fetched is disabled, with a tip naming
@@ -969,6 +995,11 @@ TEST_CASE("Sample paintings: a sample whose image has not been fetched is disabl
 
     CHECK(sample_item(menu, "test-sample")->isEnabled());
     CHECK(add_sample_action(window)->isEnabled());
+    // Said on Add sample painting too, which the keyboard reaches: the UX review.
+    const QString parent_tip = add_sample_action(window)->statusTip();
+    INFO("Add sample painting's status tip: " << parent_tip.toStdString());
+    CHECK(parent_tip.startsWith(QStringLiteral("1 of 2 ")));
+    CHECK(parent_tip.contains(fetch_script));
 
     const doc::Document before = window.document();
     ModalAnswerer answers;
@@ -977,6 +1008,46 @@ TEST_CASE("Sample paintings: a sample whose image has not been fetched is disabl
     INFO("modals:\n" << answers.log());
     CHECK(answers.seen().empty());
     CHECK(window.document() == before);
+}
+
+// The contract: a fetched sample's tips say what it is and where it is from, on one line, leaving
+// out empty fields; with every image there, Add sample painting's status tip says what it does.
+TEST_CASE("Sample paintings: a fetched sample's tips give its medium, date, museum and accession "
+          "number, leaving out empty fields",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    const fs::path folder = cs::ui::test::fresh_out_folder("sample-paintings-tips");
+    copy_test_sample(folder);
+    const QString size_note = QStringLiteral("Height × width, unframed.");
+    QString expected;
+    SECTION("every field") {
+        expected = QStringLiteral("Pixels on a test chart, 1925. Curation Sandbox test data, "
+                                  "TEST.1. ") +
+                   size_note;
+    }
+    SECTION("no medium and no accession number; a medium in lower case") {
+        write_manifest(folder, "test-sample",
+                       without(with(test_manifest(), QStringLiteral("medium"),
+                                    QStringLiteral("oil on canvas")),
+                               QStringLiteral("accession_number")));
+        expected = QStringLiteral("Oil on canvas, 1925. Curation Sandbox test data. ") + size_note;
+    }
+    SECTION("none of them") {
+        QJsonObject manifest = test_manifest();
+        for (const char* key : {"medium", "date", "institution", "accession_number"}) {
+            manifest.remove(QString::fromLatin1(key));
+        }
+        write_manifest(folder, "test-sample", manifest);
+        expected = size_note;
+    }
+    MainWindow window;
+    register_samples(window, folder, folder);
+    const QAction* item = sample_item(samples_menu(window), "test-sample");
+    CHECK(item->statusTip().toStdString() == expected.toStdString());
+    CHECK(cs::ui::test::plain_text(item->toolTip()).contains(QStringLiteral("unframed")));
+    const QString parent_tip = add_sample_action(window)->statusTip();
+    CHECK(parent_tip.startsWith(QStringLiteral("Hangs a painting")));
+    CHECK_FALSE(parent_tip.contains(fetch_script));
 }
 
 // The contract: with no manifest listed, from an empty folder, a missing one or one whose files
@@ -1037,11 +1108,11 @@ TEST_CASE("Sample paintings: the submenu reads its folders again each time it is
     const doc::Uuid work = choose_sample(window, "test-sample");
     CHECK(window.document().find_work(work)->title == "Test Sample");
 
-    // A manifest added: listed, in file-name order, disabled until its image is there.
+    // A manifest added: listed after the smaller test sample, disabled until its image is there.
     fs::copy_file(test_samples() / "missing-sample.json", manifests / "missing-sample.json");
     reread(samples_menu(window));
     CHECK(item_ids(samples_menu(window)) ==
-          std::vector<std::string>{"missing-sample", "test-sample"});
+          std::vector<std::string>{"test-sample", "missing-sample"});
     CHECK_FALSE(sample_item(samples_menu(window), "missing-sample")->isEnabled());
     CHECK(sample_item(samples_menu(window), "test-sample")->isEnabled());
 
@@ -1176,10 +1247,13 @@ TEST_CASE("Sample paintings: manifests at the limits of the rules are listed", "
     required[QStringLiteral("width_mm")] = 400;
     required[QStringLiteral("height_mm")] = 300;
     add("required-fields-only", json_text(required));
-    // In order of file name, as the contract says: "medium-4096-bytes-of-2.json" comes before
-    // "medium-4096-bytes.json", since '-' sorts before '.'.
+    // Of equal sizes (all but "largest", 400 x 300 mm), in order of file name, as the contract
+    // says: "medium-4096-bytes-of-2.json" comes before "medium-4096-bytes.json", since '-' sorts
+    // before '.'. "largest", 20 m, last.
     std::sort(stems.begin(), stems.end(),
               [](const std::string& a, const std::string& b) { return a + ".json" < b + ".json"; });
+    std::erase(stems, std::string("largest"));
+    stems.push_back("largest");
 
     MainWindow window;
     ModalAnswerer answers;
@@ -1190,9 +1264,10 @@ TEST_CASE("Sample paintings: manifests at the limits of the rules are listed", "
     CHECK(answers.seen().empty());
 }
 
-// The contract: at most 64 manifests are read, in file-name order. Of 70 valid ones, written in
-// reverse order so that the directory's own order is unlikely to be the file names', the first 64
-// by name are listed.
+// The contract: at most 64 manifests are read, the first in file-name order, then listed from the
+// smallest. Of 70 valid ones, written in reverse order so that the directory's own order is
+// unlikely to be the file names', each smaller than the one before it, the first 64 by name are
+// listed, the smallest of them first; the six left out are the smallest of all.
 TEST_CASE("Sample paintings: at most 64 manifests are read, the first in file-name order", "[ui]") {
     cs::ui::test::require_offscreen();
     const fs::path folder = cs::ui::test::fresh_out_folder("sample-paintings-many");
@@ -1201,10 +1276,11 @@ TEST_CASE("Sample paintings: at most 64 manifests are read, the first in file-na
                static_cast<char>('0' + i % 10);
     };
     for (int i = 69; i >= 0; --i) {
-        write_manifest(folder, id_of(i), sample_manifest(id_of(i)));
+        write_manifest(folder, id_of(i),
+                       with_size_mm(sample_manifest(id_of(i)), 1000.0 - i, 300.0));
     }
     std::vector<std::string> first_64;
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 63; i >= 0; --i) {
         first_64.push_back(id_of(i));
     }
     MainWindow window;
@@ -1261,6 +1337,9 @@ TEST_CASE("Sample paintings: choosing the test sample hangs it at 40 x 30 cm bes
     CHECK_THAT(work.form.height_m, WithinAbs(0.3, 1e-12));
     CHECK(work.image == doc::AssetRef{test_sample_sha256, "png"});
     CHECK(work.source == doc::WorkSource{doc::FromCatalogue{"test-sample", test_sample_sha256}});
+    // The status bar says where and how large (the UX review).
+    CHECK(window.statusBar()->currentMessage().toStdString() ==
+          "“Test Sample” hangs on wall A at its true size, 30 × 40 cm unframed");
 
     // The image, stored once under its content's name, the same bytes; the committed file left
     // where it is.
@@ -1443,6 +1522,8 @@ TEST_CASE("Sample paintings: an image that is not the manifest's is refused with
           "[ui]") {
     cs::ui::test::require_offscreen();
     const fs::path folder = cs::ui::test::fresh_out_folder("sample-paintings-bad-image");
+    // Downloading it again mends a mismatch, so its message names the script (the UX review).
+    bool mismatch = true;
     SECTION("another PNG in its place") {
         fs::copy_file(test_samples() / "test-sample.json", folder / "test-sample.json");
         fs::copy_file(skeleton_chart(), folder / "test-sample.png");
@@ -1458,6 +1539,7 @@ TEST_CASE("Sample paintings: an image that is not the manifest's is refused with
                        with(test_manifest(), QStringLiteral("image_sha256"),
                             QString::fromStdString(sha256_hex(text))));
         write_file(folder / "test-sample.png", text);
+        mismatch = false;
     }
     MainWindow window;
     register_samples(window, folder, folder);
@@ -1465,7 +1547,11 @@ TEST_CASE("Sample paintings: an image that is not the manifest's is refused with
     const doc::Document before = window.document();
     const std::size_t steps = window.history().undo_count();
 
-    check_one_message(choose_refused(window, "test-sample"));
+    const std::vector<SeenModal> seen = choose_refused(window, "test-sample");
+    check_one_message(seen);
+    if (mismatch) {
+        CHECK_THAT(seen[0].text, Catch::Matchers::ContainsSubstring(fetch_script.toStdString()));
+    }
 
     CHECK(window.document() == before);
     CHECK(window.history().undo_count() == steps);
@@ -1501,7 +1587,7 @@ TEST_CASE("Sample paintings: test-sample.png is a 4 x 3 PNG whose SHA-256 is tes
 // "Works > Add sample painting lists the samples ... A sample whose image has not been fetched is
 // disabled, with a tip naming the script. The app finds the folder through a compile definition."
 // The application's window (its registry's register_sample_paintings, with the compile
-// definitions' folders) lists every manifest of data/samples/paintings/, in file-name order, each
+// definitions' folders) lists every manifest of data/samples/paintings/, the smallest first, each
 // enabled exactly when build/samples/paintings/<id>.<extension of its image URL> exists, as
 // scripts/fetch-samples.py leaves it. It holds whether or not the images have been fetched.
 TEST_CASE("Sample paintings: the application lists data/samples/paintings/, each sample enabled "
@@ -1530,6 +1616,7 @@ TEST_CASE("Sample paintings: the application lists data/samples/paintings/, each
         std::string id;
         QString title;
         QString artist;
+        double long_side_mm = 0.0;
         bool fetched = false;
     };
     std::vector<Sample> samples;
@@ -1544,11 +1631,18 @@ TEST_CASE("Sample paintings: the application lists data/samples/paintings/, each
                             .toObject()
                             .value(QStringLiteral("name"))
                             .toString();
+        sample.long_side_mm = std::max(manifest.value(QStringLiteral("width_mm")).toDouble(),
+                                       manifest.value(QStringLiteral("height_mm")).toDouble());
         const QString path = QUrl(manifest.value(QStringLiteral("image_url")).toString()).path();
         const QString extension = path.mid(path.lastIndexOf(QLatin1Char('.')) + 1);
         sample.fetched = fs::exists(images / (sample.id + "." + extension.toStdString()));
-        ids.push_back(sample.id);
         samples.push_back(std::move(sample));
+    }
+    std::stable_sort(samples.begin(), samples.end(), [](const Sample& a, const Sample& b) {
+        return a.long_side_mm < b.long_side_mm;
+    });
+    for (const Sample& sample : samples) {
+        ids.push_back(sample.id);
     }
 
     std::unique_ptr<MainWindow> window = app_window();
@@ -1562,8 +1656,8 @@ TEST_CASE("Sample paintings: the application lists data/samples/paintings/, each
         CHECK(item->isEnabled() == sample.fetched);
         const QString text = cs::ui::test::plain_text(item->text());
         INFO("its item: " << text.toStdString());
-        CHECK(text.startsWith(sample.title + QStringLiteral(", ") + sample.artist +
-                              QStringLiteral(" (")));
+        CHECK(text.startsWith(QChar(0x201C) + sample.title + QChar(0x201D) + QStringLiteral(", ") +
+                              sample.artist + QStringLiteral(" (")));
         CHECK(text.contains(QChar(0x00D7)));
         CHECK(text.endsWith(QStringLiteral(" cm)")));
         if (!sample.fetched) {
@@ -1655,6 +1749,51 @@ TEST_CASE("Sample paintings: the screenshot of three samples side by side, each 
     fs::remove(png);
     REQUIRE(screenshot.save(qstring(png), "PNG"));
     WARN("the screenshot is " << png.string() << ", " << fs::file_size(png) / 1024 << " KB");
+
+    // Works with Add sample painting's submenu open, as the curator sees them, for the review of
+    // the pull request: the window's screenshot has no popups, so each popup is grabbed and drawn
+    // where it stands. Once with the real samples, all fetched, and once with the test folder,
+    // whose missing-sample.json shows a sample not downloaded yet.
+    const auto save_menus = [](MainWindow& shown, const std::string& name) {
+        QMenu* works = cs::ui::test::find_menu(shown, QStringLiteral("Works"));
+        REQUIRE(works != nullptr);
+        QAction* item = add_sample_action(shown);
+        QMenu& submenu = *item->menu();
+        works->popup(QPoint(0, 0));
+        REQUIRE(QTest::qWaitForWindowExposed(works));
+        works->setActiveAction(item);
+        QTest::qWait(50);
+        if (!submenu.isVisible()) {
+            submenu.popup(works->geometry().topLeft() +
+                          QPoint(works->width(), works->actionGeometry(item).top()));
+        }
+        REQUIRE(QTest::qWaitForWindowExposed(&submenu));
+        // The submenu drawn beside its item, its first item level with it, where a screen wide
+        // enough puts it: the offscreen platform's 800 px screen shifts it left over Works.
+        const QPoint submenu_at(works->width(),
+                                works->actionGeometry(item).top() -
+                                    submenu.actionGeometry(submenu.actions()[0]).top());
+        const QRect area =
+            QRect(QPoint(0, 0), works->size()).united(QRect(submenu_at, submenu.size()));
+        QImage image(area.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        {
+            QPainter painter(&image);
+            painter.drawPixmap(QPoint(0, 0), works->grab());
+            painter.drawPixmap(submenu_at, submenu.grab());
+        }
+        const fs::path file = cs::ui::test::ui_out_dir() / name;
+        fs::remove(file);
+        REQUIRE(image.save(qstring(file), "PNG"));
+        submenu.hide();
+        works->hide();
+        WARN("the menus' screenshot is " << file.string() << "; Add sample painting's status tip: "
+                                         << item->statusTip().toStdString());
+    };
+    save_menus(*window, "m1-sample-paintings-menu.png");
+    MainWindow test_window;
+    register_samples(test_window, test_samples(), test_samples());
+    save_menus(test_window, "m1-sample-paintings-menu-not-fetched.png");
 
     cs::ui::test::require_no_validation_messages(*window);
 }
