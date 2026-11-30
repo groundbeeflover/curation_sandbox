@@ -187,9 +187,10 @@ jobs:
           restore-keys: vcpkg-x64-linux-
 
       # ci.yml's entry for the same compiler and preset, whose commands this build repeats. The
-      # app job saves an entry of its own: its commands name build/app (vcpkg's include path,
-      # and the directory ccache hashes into debug objects), so ci.yml's build/debug output
-      # never matches them.
+      # app job keeps an entry of its own, saved by runs on main only, as ci.yml's are kept warm
+      # (pull requests' entries would only fill the cache quota that the vcpkg packages need):
+      # its commands name build/app (vcpkg's include path, and the directory ccache hashes into
+      # debug objects), so ci.yml's build/debug output never matches them.
       - name: Compiler cache
         continue-on-error: true
         timeout-minutes: 5
@@ -197,7 +198,7 @@ jobs:
         with:
           key: ubuntu-24.04-${{ matrix.compiler }}-${{ matrix.preset }}
           max-size: 1G
-          save: ${{ matrix.preset == 'app' }}
+          save: ${{ matrix.preset == 'app' && github.ref == 'refs/heads/main' }}
 
       - name: Configure
         run: |
@@ -232,22 +233,32 @@ jobs:
 
       # The app itself, as a curator starts it, on the skeleton project: it saves its window once
       # the viewport has drawn and prints its status, which must say the validation layer was on
-      # and reported nothing. ctest's presets give LeakSanitizer the project's suppressions and
-      # keep the Vulkan driver loaded (tools/sanitizers/lsan.supp says why); a run outside ctest
-      # sets both itself, or LeakSanitizer reports the unloaded driver's memory and fails it.
+      # and reported nothing. It also saves, the same way, 10 s after it starts if no frame came,
+      # so a run that ends sooner is one whose viewport drew. ctest's presets give LeakSanitizer
+      # the project's suppressions and keep the Vulkan driver loaded (tools/sanitizers/lsan.supp
+      # says why); a run outside ctest sets both itself, or LeakSanitizer fails it on the
+      # unloaded driver's memory. stdbuf line-buffers what the app prints, which a failure in
+      # LeakSanitizer at exit would otherwise drop unflushed.
       - name: The app (--screenshot)
         if: ${{ matrix.preset == 'app' && !cancelled() && steps.build.outcome == 'success' }}
         env:
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/sanitizers/lsan.supp
           VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING: "1"
         run: |
-          printed=$(./build/app/apps/curation/curation tests/scenes/skeleton \
-            --screenshot build/app/ui-out/curation-skeleton.png)
-          echo "$printed"
+          mkdir -p build/app/ui-out
+          start_ms=$(date +%s%3N)
+          printed=$(stdbuf -oL ./build/app/apps/curation/curation tests/scenes/skeleton \
+            --screenshot build/app/ui-out/curation-skeleton.png) || { rc=$?; echo "$printed"; exit $rc; }
+          took_ms=$(( $(date +%s%3N) - start_ms ))
+          echo "$printed (after $took_ms ms)"
           case "$printed" in
             *"(validation: 0,"*) ;;
             *) echo "::error::the app's validation layer was off or reported messages"; exit 1 ;;
           esac
+          if [ "$took_ms" -ge 10000 ]; then
+            echo "::error::the app's viewport drew no frame within 10 s; the screenshot is what it showed"
+            exit 1
+          fi
       # The screenshots of the UI tests and of the app: build/app/ui-out/*.png.
       - name: Upload the screenshots
         if: ${{ matrix.preset == 'app' && !cancelled() && steps.build.outcome == 'success' }}
