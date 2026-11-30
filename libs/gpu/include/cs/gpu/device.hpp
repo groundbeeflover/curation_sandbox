@@ -60,10 +60,13 @@ struct DeviceReport {
     std::string driver;            // VkPhysicalDeviceVulkan12Properties::driverName, "llvmpipe"
     std::string driver_info;       // driverInfo, "Mesa 26.2.6 (LLVM ...)"
     std::uint32_t api_version = 0; // the device's VK_MAKE_API_VERSION
-    bool ray_query = false;        // VK_KHR_ray_query is available (not enabled by this device)
-    bool validation = false;       // the Khronos validation layer is active on the instance
+    // VkPhysicalDeviceProperties::deviceType: "discrete", "integrated", "virtual", "cpu"
+    // (lavapipe, whose device memory is the process's own) or "other".
+    std::string type;
+    bool ray_query = false;  // VK_KHR_ray_query is available (not enabled by this device)
+    bool validation = false; // the Khronos validation layer is active on the instance
 
-    // "device: ...\ndriver: ...\nVulkan: 1.4.335\nray query: yes\nvalidation: on"
+    // "device: ...\ndriver: ...\nVulkan: 1.4.335\ntype: cpu\nray query: yes\nvalidation: on"
     [[nodiscard]] std::string to_string() const;
 };
 

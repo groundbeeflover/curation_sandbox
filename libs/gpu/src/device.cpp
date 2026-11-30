@@ -169,6 +169,22 @@ int type_rank(VkPhysicalDeviceType type) {
     }
 }
 
+// DeviceReport::type: the words of the result schema of scripts/perf-compare.py.
+const char* type_name(VkPhysicalDeviceType type) {
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        return "discrete";
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        return "integrated";
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+        return "virtual";
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:
+        return "cpu";
+    default:
+        return "other";
+    }
+}
+
 vkb::PhysicalDevice choose_device(const std::vector<vkb::PhysicalDevice>& devices,
                                   const std::string& filter) {
     if (filter.empty()) {
@@ -196,6 +212,7 @@ std::string DeviceReport::to_string() const {
         << "driver: " << driver << " (" << driver_info << ")\n"
         << "Vulkan: " << VK_API_VERSION_MAJOR(api_version) << '.'
         << VK_API_VERSION_MINOR(api_version) << '.' << VK_API_VERSION_PATCH(api_version) << '\n'
+        << "type: " << type << '\n'
         << "ray query: " << (ray_query ? "yes" : "no") << '\n'
         << "validation: " << (validation ? "on" : "off");
     return out.str();
@@ -376,6 +393,7 @@ Device::Device(const DeviceOptions& options) {
         report_.driver = properties_12.driverName;
         report_.driver_info = properties_12.driverInfo;
         report_.api_version = properties.properties.apiVersion;
+        report_.type = type_name(properties.properties.deviceType);
         report_.ray_query =
             contains(chosen.get_available_extensions(), VK_KHR_RAY_QUERY_EXTENSION_NAME);
         report_.validation = validation;

@@ -69,6 +69,24 @@ std::string version_string(std::uint32_t version) {
            std::to_string(VK_API_VERSION_PATCH(version));
 }
 
+// DeviceReport::type's name for a VkPhysicalDeviceType (device.hpp): VK_PHYSICAL_DEVICE_TYPE_OTHER,
+// and any value a later Vulkan adds, are "other".
+std::string type_name(VkPhysicalDeviceType type) {
+    if (type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+        return "discrete";
+    }
+    if (type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        return "integrated";
+    }
+    if (type == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU) {
+        return "virtual";
+    }
+    if (type == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+        return "cpu";
+    }
+    return "other";
+}
+
 // Whether the loader lists the Khronos validation layer. One that honours VK_LOADER_LAYERS_DISABLE
 // leaves a layer it names out of the list, as it leaves it out of every instance. Needs volk's
 // loader functions: any Device made earlier in the process has loaded them.
@@ -505,6 +523,51 @@ TEST_CASE("device: the report gives name, driver, API version, ray query and val
         SECTION("in a debug build with CS_REQUIRE_GPU=1 the validation layer is active") {
             CHECK(report.validation);
         }
+    }
+}
+
+// ---- Issue #83 (M1-28), owner's comment: the report gives the device type, which the benchmark
+// result's device.type and the lavapipe memory rule need
+// ------------------------------------------------------------
+
+TEST_CASE("device: the report gives the device type, VkPhysicalDeviceProperties::deviceType, and "
+          "to_string prints it",
+          "[gpu]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const cs::gpu::DeviceReport& report = gpu->report();
+    CAPTURE(report.type);
+
+    constexpr std::array<std::string_view, 5> types{"discrete", "integrated", "virtual", "cpu",
+                                                    "other"};
+    CHECK(std::find(types.begin(), types.end(), report.type) != types.end());
+
+    VkPhysicalDeviceVulkan12Properties properties12{};
+    properties12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &properties12;
+    vkGetPhysicalDeviceProperties2(gpu->physical_device(), &properties);
+    CAPTURE(properties.properties.deviceType);
+    CHECK(report.type == type_name(properties.properties.deviceType));
+
+    // lavapipe is a CPU device, whose device memory is the process's own (device.hpp): the rule
+    // that the benchmark's lavapipe run relies on.
+    if (properties12.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
+        CHECK(report.type == "cpu");
+    }
+
+    SECTION("to_string prints the type on a line of its own") {
+        const std::string text = report.to_string();
+        CAPTURE(text);
+        const std::string label = "\ntype: ";
+        const std::size_t label_at = text.find(label);
+        REQUIRE(label_at != std::string::npos);
+        const std::size_t value_at = label_at + label.size();
+        const std::size_t line_end = text.find('\n', value_at);
+        const std::string value = line_end == std::string::npos
+                                      ? text.substr(value_at)
+                                      : text.substr(value_at, line_end - value_at);
+        CHECK(value == report.type);
     }
 }
 
