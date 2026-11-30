@@ -141,31 +141,31 @@ description = "The app opens, a room is built, one painting hangs at its true si
 [[milestones]]
 id = "M2"
 title = "M2 Build and hang"
-due_on = "2026-12-18"
+due_on = "2027-01-15"
 description = "Journey J1 without the catalogue: walls and openings, six frame styles, imports and checklists, hanging with snapping, save, undo and recovery, a 50-work gallery within memory budget. Exit criteria: docs/roadmap.md#m2-build-and-hang"
 
 [[milestones]]
 id = "M3"
 title = "M3 Light it right"
-due_on = "2027-02-12"
+due_on = "2027-03-12"
 description = "Journey J2: real fixtures from IES files, painting materials and glazing, bounced light, conservation classes and exposure, path-traced stills. Exit criteria: docs/roadmap.md#m3-light-it-right"
 
 [[milestones]]
 id = "M4"
 title = "M4 Curator alpha"
-due_on = "2027-03-19"
+due_on = "2027-04-16"
 description = "Journeys J1 to J4 on curators' own machines: the catalogue, installation documents, portable builds. Tagged v0.1.0. Exit criteria: docs/roadmap.md#m4-curator-alpha"
 
 [[milestones]]
 id = "M5"
 title = "M5 Ray-traced tier"
-due_on = "2027-04-30"
+due_on = "2027-05-28"
 description = "The Ray-traced tier and the GPU path tracer on RTX and RDNA2+ GPUs. Exit criteria: docs/roadmap.md#m5-ray-traced-tier"
 
 [[milestones]]
 id = "M6"
 title = "M6 Release 1.0"
-due_on = "2027-06-25"
+due_on = "2027-07-23"
 description = "Floor-plan underlay, plinths and benches, daylight, walkthroughs, a 300-work catalogue, labels, signed installers. Tagged v1.0.0. Exit criteria: docs/roadmap.md#m6-release-10"
 
 # ---------------------------------------------------------------------------------------------
@@ -2003,6 +2003,40 @@ verification = [
 ]
 
 [[tasks]]
+id = "M1-52"
+epic = "E1.5"
+title = "Add spot lights the painting hung last by any command"
+area = "ui"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-50"]
+touches = ["libs/ui/src/features/skeleton_commands.cpp", "libs/ui/src/features/sample_paintings.cpp", "libs/ui/src/features/lux_panel.cpp", "libs/ui/tests/test_walking_skeleton.cpp", "libs/ui/tests/test_sample_paintings.cpp"]
+goal = "Lights > Add spot lights the painting the curator hung last, whichever command hung it. Today, once Works > Add painting… has been used in a run, Add spot keeps aiming at that painting: a sample painting hung after it (M1-50) cannot be lit at all. The UX review of #189 found it; filed by hand on 29 November 2026 and added here by the groom of 30 November."
+context = [
+  "How it goes wrong: New room, Add painting… (a chart), Add spot, then Works > Add sample painting > Girl with the Red Hat, then Add spot again. The second Add spot asks \"A spot lights “<the chart>” already. Add a second one in the same place, which doubles the light on it?\"; Cancel does nothing, Yes doubles the light on the chart, and the Vermeer stays at 0 lx direct",
+  "Why: `painting_to_light` (skeleton_commands.cpp) prefers `hung_last` while that exhibit still exists, and only Add painting sets it. M1-50 hangs samples with `editor::add_work_in_row` from its own feature and cannot reach it. The owner's comment on #189 assumed \"within one run that is the sample just hung\", which holds only if Add painting was not used first; test_sample_paintings.cpp avoids the case on purpose",
+  "The fix the review proposes: in `register_skeleton_commands`, keep the set of exhibit ids and, on `MainWindow::document_changed`, set `hung_last` to an exhibit that was not there before, whichever command added it; reset the set on `project_changed`. That keeps the fallback to the greatest id for an opened project, and the guard against ids out of clock order",
+  "Add spot's status tip (\"aims it at the painting added last\") is then true",
+  "M1-50's status message after a sample is hung leaves out \"Lights > Add spot lights it\" because of this bug; put it back",
+  "The UX review also found two places that point only to Add painting…: the lux panel's empty state (\"No works hung yet: Works > Add painting…\", lux_panel.cpp) and New room's status message (\"Works > Add painting…, then Lights > Add spot\", skeleton_commands.cpp). Both should name Add sample painting too",
+]
+acceptance = [
+  "After Add painting… and then a sample painting, Add spot aims at the sample's exhibit, with no question asked",
+  "After a sample painting and then Add painting…, Add spot aims at the Add painting exhibit",
+  "When the exhibit hung last is gone (its hang undone), Add spot aims at the exhibit with the greatest id, as today",
+  "Opening a project still lights the exhibit with the greatest id until something is hung in this run",
+  "A sample's status message ends \"Lights > Add spot lights it\", as Add painting's does",
+  "The lux panel's empty state and New room's status message name Works > Add sample painting as well as Add painting…",
+  "[ui] Offscreen tests cover the first four criteria with the test sample of libs/ui/tests/data/samples/",
+]
+out_of_scope = ["Aiming a spot at the selected work (M2-14)", "A shared helper for hanging a work from Add painting and Add sample painting"]
+verification = [
+  "cmake --preset app && cmake --build --preset app && QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
 id = "M2-01"
 epic = "E2.1"
 title = "Walls with thickness, joined corners and openings"
@@ -3009,11 +3043,12 @@ area = "ui"
 type = "feature"
 size = "S"
 owner = "agent"
-blocked_by = ["M2-28", "M2-13"]
+blocked_by = ["M2-28", "M2-13", "M1-52"]
 touches = ["libs/ui/src/features/lux_bridge.cpp", "libs/ui/src/features/checklist_panel.cpp", "libs/ui/src/features/lux_panel.cpp", "libs/ui/tests/test_lux_ui.cpp", "docs/product/screens/m2-gallery-50.png"]
 goal = "Every work's lux in front of the curator, kept current as they edit: the lux service of M2-28 behind the checklist and the lux panel."
 context = [
   "libs/engine lux service (M2-28); the checklist panel (M2-13); the lux panel (M1-27)",
+  "Ordered after M1-52, which edits lux_panel.cpp's empty state",
   "Use the ux-reviewer subagent on the screenshots",
 ]
 acceptance = [
@@ -3358,6 +3393,65 @@ out_of_scope = ["Undo, redo and recovery (M2-25)", "Autosave settings (later)"]
 verification = [
   "cmake --preset app && cmake --build --preset app && QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'",
   "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-49"
+epic = "E2.6"
+title = "curation --screenshot says when no frame was drawn"
+area = "ui"
+type = "chore"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-31", "M1-27"]
+touches = ["apps/curation/main.cpp", ".claude/agents/ux-reviewer.md"]
+goal = "`curation --screenshot` says when the viewport never drew. Today, when no frame arrives within 10 s, it saves the window as it is and exits 0 with the same status line as a good run. A script, M1-31's CI step or a documentation screenshot cannot tell an empty viewport from a real one. Filed by hand from M1-31's code review (#204) on 30 November 2026; the groom of that day added it here, under E2.6 with M2's other follow-up chores."
+context = [
+  "apps/curation/main.cpp: the `viewport_frame_drawn` path (saves 500 ms after the first frame) and the 10 s fallback timer share `save_screenshot`",
+  "M1-31 (#204): gpu.yml's app step works round this by failing when the run takes 10 s or more",
+  "Ordered after M1-27, which wrote ux-reviewer.md (merged)",
+  "With no Vulkan driver (`VK_DRIVER_FILES=/nonexistent.json`), the app prints \"curation: no viewport: …\", waits the full 10 s, saves, and exits 0 with \"validation: off\"",
+  "The app preset is a sanitized build. A direct run needs `VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1`, or LeakSanitizer fails it at exit on the unloaded driver's memory (tools/sanitizers/lsan.supp has no rules, so LSAN_OPTIONS alone is not enough). ux-reviewer.md runs the app without either variable",
+]
+acceptance = [
+  "When no frame was drawn by the timeout, `--screenshot` still saves the window, says on stderr that no frame was drawn, and exits with a code of its own (not 0, 1 or 2), named in the file's header comment",
+  "A run that drew a frame is unchanged: it saves, prints \"curation: saved <file> (validation: <n>, EV100 <ev>)\" and exits 0",
+  "ux-reviewer.md's command for the app's screenshot sets `VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1` and `LSAN_OPTIONS=suppressions=tools/sanitizers/lsan.supp`, names the new exit code, and points to the `ui-out-linux` artefact that every pull request's gpu run uploads",
+]
+out_of_scope = ["gpu.yml's 10 s check: it stays correct, and can go the next time gpu.yml changes for another reason (any edit there rebuilds the lavapipe cache)", "A configurable timeout"]
+verification = [
+  "cmake --preset app && cmake --build --preset app --target curation",
+  "export QT_QPA_PLATFORM=offscreen VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1 LSAN_OPTIONS=suppressions=$PWD/tools/sanitizers/lsan.supp",
+  "VK_DRIVER_FILES=/nonexistent.json ./build/app/apps/curation/curation tests/scenes/skeleton --screenshot build/x.png; echo $?   # the new code, after 10 s",
+  "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json ./build/app/apps/curation/curation tests/scenes/skeleton --screenshot build/x.png; echo $?   # 0",
+]
+
+[[tasks]]
+id = "M2-50"
+epic = "E2.6"
+title = "The app preset's C compiler follows the C++ compiler"
+area = "build"
+type = "chore"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-26"]
+touches = ["cmake/CsQt.cmake"]
+goal = "The app preset can be configured by choosing only the C++ compiler, as every other preset can. Since M1-45 the app enables C on Linux for the generated Wayland protocol code. `cmake --preset app -DCMAKE_CXX_COMPILER=clang++` then compiles that C with the default `cc` (GCC), which receives Qt's Clang-only flag and stops the build: `cc: error: unrecognized command-line option '-fno-direct-access-external-data'`. Filed by hand from M1-31 (#204) on 30 November 2026; the groom of that day added it here, under E2.6 with M2's other follow-up chores."
+context = [
+  "cmake/CsQt.cmake: `enable_language(C)` on Linux",
+  "Ordered after M1-45 and M1-26, which edited CsQt.cmake (both merged)",
+  "Qt's interface options choose flags by the C++ compiler's ID (`$<CXX_COMPILER_ID:Clang>`) and apply them to C sources too",
+  "ci.yml chooses compilers through CMAKE_CXX_COMPILER alone (\"The project is C++ only\"), never through CC or CXX, which vcpkg's port builds would see. M1-31 (#204) passes `-DCMAKE_C_COMPILER=clang` in gpu.yml's app entry to work round this",
+]
+acceptance = [
+  "With no C compiler given (no CMAKE_C_COMPILER, no CC), the app preset compiles its C with the C++ compiler's counterpart: clang for clang++, clang-18 for clang++-18, gcc for g++",
+  "A C compiler given explicitly is kept; if its ID differs from the C++ compiler's, the configure stops with a message naming the fix",
+  "`cmake --preset app -DCMAKE_CXX_COMPILER=clang++` configures and builds `cs_ui_tests`, and `QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'` passes; the default compilers still work",
+]
+out_of_scope = ["Removing `configure: -DCMAKE_C_COMPILER=clang` from gpu.yml's app entry (harmless; it can go the next time gpu.yml changes)", "Windows, where C is not enabled"]
+verification = [
+  "rm -rf build/app && cmake --preset app -DCMAKE_CXX_COMPILER=clang++ && grep 'CMAKE_C_COMPILER:' build/app/CMakeCache.txt && cmake --build --preset app --target cs_ui_tests",
+  "cmake --preset app -B build/app-mismatch -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=gcc   # stops with the message",
 ]
 
 # ---------------------------------------------------------------------------------------------

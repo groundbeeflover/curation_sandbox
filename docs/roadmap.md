@@ -23,12 +23,12 @@ picture, and `/groom` updates its progress section weekly.
 
 | Milestone | Goal | Journeys | Tasks | Target date |
 | --- | --- | --- | --- | --- |
-| [M1 Walking skeleton](#m1-walking-skeleton) | The app opens, a room is built, one painting hangs at true size under one spotlight in candela, you walk around and read its lux | first steps of J1, J2 | 51 | 4 Dec 2026 |
-| [M2 Build and hang](#m2-build-and-hang) | Walls, frames, imports and checklists, hanging with snapping, save, undo and recovery, a 50-work gallery in budget | J1, J3; J5's undo and Save As | 48 | 18 Dec 2026 |
-| [M3 Light it right](#m3-light-it-right) | Real fixtures, painting materials and glazing, bounced light, conservation, stills | J2, J4 (stills) | about 32 | 12 Feb 2027 |
-| [M4 Curator alpha](#m4-curator-alpha) | The catalogue, installation documents, portable builds; v0.1.0 to curators | J1 to J4 | about 32 | 19 Mar 2027 |
-| [M5 Ray-traced tier](#m5-ray-traced-tier) | Ray-traced shadows, reflections and bounced light; the GPU path tracer | all, faster and finer | about 28 | 30 Apr 2027 |
-| [M6 Release 1.0](#m6-release-10) | Floor-plan underlay, plinths and benches, daylight, walkthroughs, 300 works, labels, signed installers; v1.0.0 | all | about 40 | 25 Jun 2027 |
+| [M1 Walking skeleton](#m1-walking-skeleton) | The app opens, a room is built, one painting hangs at true size under one spotlight in candela, you walk around and read its lux | first steps of J1, J2 | 52 | 4 Dec 2026 |
+| [M2 Build and hang](#m2-build-and-hang) | Walls, frames, imports and checklists, hanging with snapping, save, undo and recovery, a 50-work gallery in budget | J1, J3; J5's undo and Save As | 50 | 15 Jan 2027 |
+| [M3 Light it right](#m3-light-it-right) | Real fixtures, painting materials and glazing, bounced light, conservation, stills | J2, J4 (stills) | about 32 | 12 Mar 2027 |
+| [M4 Curator alpha](#m4-curator-alpha) | The catalogue, installation documents, portable builds; v0.1.0 to curators | J1 to J4 | about 32 | 16 Apr 2027 |
+| [M5 Ray-traced tier](#m5-ray-traced-tier) | Ray-traced shadows, reflections and bounced light; the GPU path tracer | all, faster and finer | about 28 | 28 May 2027 |
+| [M6 Release 1.0](#m6-release-10) | Floor-plan underlay, plinths and benches, daylight, walkthroughs, 300 works, labels, signed installers; v1.0.0 | all | about 40 | 23 Jul 2027 |
 
 ## Epic dependencies
 
@@ -207,6 +207,7 @@ Bold IDs are on the critical path.
 | M1-49 | PBR Neutral shows an infinite channel as white | core | bug | S | agent | M1-44 | `libs/core/include/cs/core/colour.hpp`, `libs/core/tests/test_colour.cpp`, `libs/gpu/tests/test_tonemap.cpp` |
 | M1-50 | Sample paintings to try in the walking skeleton | ui | feature | M | agent | M1-27 | `data/samples/paintings/`, `scripts/fetch-samples.py`, `scripts/tests/test_fetch_samples.py`, `libs/ui/src/features/sample_paintings.cpp`, `libs/ui/tests/test_sample_paintings.cpp`, `libs/ui/tests/data/samples/`, `libs/ui/CMakeLists.txt` |
 | **M1-51** | The app in CI on Windows | ci | chore | S | agent | M1-31, M1-39 | `.github/workflows/ci.yml`, `.github/workflows/gpu.yml` |
+| M1-52 | Add spot lights the painting hung last by any command | ui | bug | S | agent | M1-50 | `libs/ui/src/features/skeleton_commands.cpp`, `libs/ui/src/features/sample_paintings.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_walking_skeleton.cpp`, `libs/ui/tests/test_sample_paintings.cpp` |
 
 ### Task graph
 
@@ -272,6 +273,7 @@ graph LR
     M1_47["M1-47 Store an image in a project's as..."]
     M1_50["M1-50 Sample paintings to try in the w..."]
     M1_51["M1-51 The app in CI on Windows"]
+    M1_52["M1-52 Add spot lights the painting hun..."]
   end
   M1_01 --> M1_02
   M1_01 --> M1_05
@@ -368,18 +370,18 @@ graph LR
   M1_27 --> M1_50
   M1_31 --> M1_51
   M1_39 --> M1_51
+  M1_50 --> M1_52
   classDef crit stroke:#b60205,stroke-width:3px
   class M1_01,M1_08,M1_32,M1_13,M1_15,M1_16,M1_17,M1_18,M1_29,M1_46,M1_48,M1_31,M1_51 crit
   linkStyle 4,14,17,20,21,25,58,64,65,87,90,93 stroke:#b60205,stroke-width:3px
 ```
 
-The critical path is thirteen tasks: the module layout, the document store, the skeleton scene,
-the render world, the engine's lux meter and path tracer, `cs-render`, the golden runner, GPU
-tests in CI and on Windows (M1-29, M1-46, M1-48), and the app in CI on Linux and on Windows
-(M1-31, M1-51). On 25 November all of it up to M1-48 had merged; the longest chains left are
-four tasks in the ci lane (M1-31, then M1-38 → M1-39 → M1-51) and four in the build lane
-(M1-41 → M1-40, M1-33 → M1-28). Tests that compare modules (the GPU tier against the engine)
-live in `tests/integration/`, so no module depends on another just to test it.
+The critical path is thirteen tasks: the module layout, the document store, the skeleton scene, the
+render world, the engine's lux meter and path tracer, `cs-render`, the golden runner, GPU tests in
+CI and on Windows (M1-29, M1-46, M1-48), and the app in CI on Linux and on Windows (M1-31, M1-51).
+On 30 November all of it up to M1-31 had merged; the chains left are two tasks in the ci lane (M1-39
+→ M1-51) and two in the build lane (M1-28, then M1-40). Tests that compare modules (the GPU tier
+against the engine) live in `tests/integration/`, so no module depends on another just to test it.
 
 ### Lanes in M1
 
@@ -391,7 +393,7 @@ A lane is a group of tasks that touch different files, so they can run in parall
 | 1 | M1-01 merged | build (M1-02, M1-34, M1-35), core (M1-05, M1-06), doc (M1-08), geom (M1-10), light (M1-11), gpu (M1-36, once M1-03 frees the lane), editor (M2-10, M2-12 from M2, which need only the layout) |
 | 2 | M1-02, M1-05, M1-08, M1-36 merged | core (M1-07), doc (M1-32 → M1-37, M1-09), material (M1-12), assets (M1-14), gpu (M1-19 → M1-20), build (M1-30, M1-33, M1-41 → M1-40), ci (M1-38 → M1-39) |
 | 3 | M1-13 merged | engine (M1-15 → M1-17), gpu (M1-21 → M1-22), editor (M1-24, M1-25), world (M1-42), ui (M1-23 → M1-45), core (M1-44), assets (M1-43, once M1-17 and M1-21 merge) |
-| 4 | M1-22 merged | ui (M1-26 → M1-27 → M1-50), build (M1-18, M1-28), ci (M1-29 → M1-31; M1-51 once M1-31 and M1-39 merge) |
+| 4 | M1-22 merged | ui (M1-26 → M1-27 → M1-50 → M1-52), build (M1-18, M1-28), ci (M1-29 → M1-31; M1-51 once M1-31 and M1-39 merge) |
 
 Three sessions are never short of work after stage 0: from stage 1 on, at least five lanes are
 open.
@@ -408,6 +410,10 @@ M1-31 now builds the app and runs its UI tests on lavapipe in the gpu workflow's
 can start at once; M1-51 builds the app on Windows once M1-39 has changed the triplets, so that
 a cold Windows rebuild (one to two hours) holds up only the Windows half. M1-40 gained
 `libs/ui/CMakeLists.txt` from its comment and waits for M1-50, which edits it too.
+
+The groom of 30 November 2026 added M1-52, filed by hand from M1-50's UX review: Add spot cannot
+light a sample painting hung after Works > Add painting. It stays in M1, because the curator
+call after the milestone uses the sample paintings.
 
 ## M2 Build and hang
 
@@ -476,7 +482,7 @@ friends' machines (an RTX 40-series PC and an Intel integrated laptop) to record
 | M2-34 | Wall inspector, doorways and finishes in the app | ui | feature | S | agent | M2-04, M2-03 | `libs/ui/src/features/walls_inspector.cpp`, `libs/ui/src/features/openings_dialog.cpp`, `libs/ui/tests/test_walls_inspector_ui.cpp` |
 | **M2-35** | Work inspector and the Arrange menu | ui | feature | S | agent | M2-20, M2-17 | `libs/ui/src/features/work_inspector.cpp`, `libs/ui/src/features/arrange_menu.cpp`, `libs/ui/tests/test_work_inspector_ui.cpp` |
 | M2-36 | Incremental GPU scene updates | gpu | feature | M | agent | M2-24, M2-27 | `libs/gpu/src/scene.cpp`, `libs/gpu/src/scene_update.cpp`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/gpu/tests/test_scene_update.cpp` |
-| M2-37 | Lux on every work in the app | ui | feature | S | agent | M2-28, M2-13 | `libs/ui/src/features/lux_bridge.cpp`, `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_lux_ui.cpp`, `docs/product/screens/m2-gallery-50.png` |
+| M2-37 | Lux on every work in the app | ui | feature | S | agent | M2-28, M2-13, M1-52 | `libs/ui/src/features/lux_bridge.cpp`, `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_lux_ui.cpp`, `docs/product/screens/m2-gallery-50.png` |
 | M2-38 | Read project.json in bounded memory | doc | bug | M | agent | M2-22 | `libs/doc/src/project_io.cpp`, `libs/doc/include/cs/doc/project_io.hpp`, `libs/doc/tests/test_project_io_memory.cpp` |
 | M2-39 | Automatic exposure in the viewport | gpu | feature | M | agent | M1-22, M1-27 | `libs/gpu/include/cs/gpu/auto_exposure.hpp`, `libs/gpu/src/auto_exposure.cpp`, `libs/gpu/shaders/auto_exposure.slang`, `libs/gpu/tests/test_auto_exposure.cpp`, `libs/ui/src/features/auto_exposure.cpp`, `libs/ui/tests/test_auto_exposure_ui.cpp` |
 | M2-40 | Shrink large images to the Standard cap on import | assets | feature | M | agent | M2-32 | `libs/assets/include/cs/assets/downsample.hpp`, `libs/assets/src/downsample.cpp`, `libs/assets/tests/test_downsample.cpp`, `libs/assets/include/cs/assets/import.hpp`, `libs/assets/src/import.cpp`, `libs/assets/src/tiff.cpp`, `libs/assets/include/cs/assets/texture.hpp`, `libs/assets/src/texture.cpp` |
@@ -488,6 +494,8 @@ friends' machines (an RTX 40-series PC and an Intel integrated laptop) to record
 | M2-46 | View menu: orbit, walk, plan and wall elevation | ui | feature | S | agent | M2-14, M2-18, M1-27 | `libs/ui/src/features/view_menu.cpp`, `libs/ui/tests/test_view_menu_ui.cpp` |
 | M2-47 | The import dialog's sharp distance and shrink note | ui | feature | S | agent | M2-11, M2-40 | `libs/ui/src/features/import_dialog.cpp`, `libs/ui/tests/test_import_resolution_ui.cpp`, `docs/product/screens/m2-import.png` |
 | M2-48 | Save and open .curation files, Save As and recent files | ui | feature | S | agent | M2-21, M1-27 | `libs/ui/src/features/file_menu.cpp`, `libs/ui/tests/test_file_menu_ui.cpp` |
+| M2-49 | curation --screenshot says when no frame was drawn | ui | chore | S | agent | M1-31, M1-27 | `apps/curation/main.cpp`, `.claude/agents/ux-reviewer.md` |
+| M2-50 | The app preset's C compiler follows the C++ compiler | build | chore | S | agent | M1-26 | `cmake/CsQt.cmake` |
 
 ### Task graph
 
@@ -552,6 +560,8 @@ graph LR
     M2_43["M2-43 The Standard tier accumulates ji..."]
     M2_44["M2-44 GraphicsPipeline with descriptor..."]
     M2_45["M2-45 Present fences, and the presente..."]
+    M2_49["M2-49 curation --screenshot says when ..."]
+    M2_50["M2-50 The app preset's C compiler foll..."]
   end
   M2_06 --> M2_03
   M2_02 --> M2_04
@@ -643,8 +653,9 @@ assets (M2-09), editor (M2-10 and M2-12 if not already done during M1), gpu (M2-
 | editor | M2-10, M2-12 → M2-33; M2-14 → M2-15 → M2-16 → M2-17; M2-02, M2-03, M2-18; M2-30 last |
 | gpu | M2-19; M2-26 → M2-27 → M2-36; M2-39 (after M1-27) |
 | engine | M2-28 after M2-29 |
-| ui | M2-48 → M2-25; M2-46 → M2-20 → M2-35; M2-11 → M2-47, M2-13 → M2-37; M2-04 → M2-34 |
+| ui | M2-49 (ready now); M2-48 → M2-25; M2-46 → M2-20 → M2-35; M2-11 → M2-47, M2-13 → M2-37; M2-04 → M2-34 |
 | ci | M2-29 |
+| build | M2-50 (ready now) |
 
 The groom of 25 November 2026 split three of the app's tasks, because M1-26 and M1-27 had each
 changed four to six times the 400 lines of non-test code a task should have, and these were cut
@@ -652,6 +663,11 @@ the same way. Each split lets part of the work start sooner: the File menu (M2-4
 the container, not the journal and value checks; the View menu (M2-46) needs only picking and the
 cameras, not the hanging tools; and the import dialog (M2-11) no longer waits for large images
 to be shrunk (M2-40), whose note M2-47 adds afterwards.
+
+The groom of 30 November 2026 added two chores filed by hand from M1-31's review (#204), both
+under E2.6 with M2's other follow-ups: M2-49 makes `curation --screenshot` fail when no frame
+was drawn, and M2-50 lets the app preset follow the C++ compiler for its C code. M2-37 now waits
+for M1-52, which edits the lux panel's empty state.
 
 ## M3 Light it right
 
@@ -789,12 +805,12 @@ Estimated from scratch for this way of working:
 
 | Milestone | Tasks | Weeks | Window |
 | --- | --- | --- | --- |
-| M1 | 51 | 3.5 | 11 Nov to 4 Dec 2026 (re-estimated 25 Nov) |
-| M2 | 48 | 5 | 16 Nov to 18 Dec 2026, beside M1 at first (re-estimated) |
-| M3 | about 32 | 5 | 11 Jan to 12 Feb 2027 |
-| M4 | about 32 | 5 | 15 Feb to 19 Mar 2027 (curator alpha) |
-| M5 | about 28 | 6 | 22 Mar to 30 Apr 2027 |
-| M6 | about 40 | 8 | 3 May to 25 Jun 2027 (1.0) |
+| M1 | 52 | 3.5 | 11 Nov to 4 Dec 2026 (held 30 Nov; at risk to 9 Dec) |
+| M2 | 50 | 8.5, with the break | 16 Nov 2026 to 15 Jan 2027, beside M1 at first (re-estimated 30 Nov) |
+| M3 | about 32 | 5, and 3 of slack | 18 Jan to 12 Mar 2027 (re-estimated 30 Nov) |
+| M4 | about 32 | 5 | 15 Mar to 16 Apr 2027 (curator alpha) |
+| M5 | about 28 | 6 | 19 Apr to 28 May 2027 |
+| M6 | about 40 | 8 | 31 May to 23 Jul 2027 (1.0) |
 
 Later milestones carry more slack: they include spikes whose outcome is unknown and the first
 curator feedback. `/groom` recalculates the dates from the measured throughput after M1, and the
@@ -819,15 +835,30 @@ M1's; at 17 to 18 a week that is 17 to 19 December, so 18 December stays. At the
 days' rate M2 would end after the break, in mid-January: if the week to 1 December closes fewer
 than 15 tasks, the next groom moves M2 to 15 January and M3 to M6 by four weeks.
 
+**Re-estimated on 30 November 2026.** Six tasks closed in the week of 23 November, and five in the
+six days since the last groom (M1-33, M1-41, M1-38, M1-50 and M1-31), against the 15 that would have
+held 18 December. The app's three large tasks took most of the review: M1-26 and M1-27 (merged on 23
+and 24 November, about 2,350 and 1,790 lines of non-test code) and M1-50 (about 900), against a
+task's 400. No M2 task started, though 13 were ready from 25 November and M2-06 was labelled to go
+first. So, as the last groom set out, M2 moves to 15 January and M3 to M6 by four weeks. The
+arithmetic agrees: M1 and M2 hold 57 open tasks; at the last two weeks' 11.5 a week, about 40 close
+before the break and the rest by mid-January. M2's longest chain is seven tasks (M2-01 → M2-31 →
+M2-14 → M2-15 → M2-16 → M2-17 → M2-30), so review, not the graph, sets its end. M3 could end in late
+February if 11.5 a week holds; 12 March keeps three weeks of slack for the swing seen so far (17
+tasks one week, 6 the next) and for M tasks that keep running at about twice their planned size. M1
+keeps 4 December: seven tasks are left, all S except M1-28, and the only chain is M1-39 → M1-51,
+though at last week's rate it would end about 9 December. If the two weeks to 13 December close
+fewer than 20 tasks, the next groom moves M2 into February and M3 to M6 with it.
+
 ## Progress
 
 Updated by `/groom`.
 
 | Milestone | Done | Open | In progress | Notes |
 | --- | --- | --- | --- | --- |
-| M1 | 40 | 11 | 0 | 25 Nov: the walking skeleton runs in the app (M1-26, M1-27; [screenshot](product/screens/m1-walking-skeleton.png)); E1.4 closed with its demo ([Standard against the engine](product/screens/m1-first-light.png)). Left: benchmarks (M1-33, M1-28), the app in CI (M1-31, M1-51), CI and build clean-ups (M1-38 to M1-41), M1-42, M1-49 and M1-50. 17 tasks closed in the week to 22 Nov, 11 in the seven days to 24 Nov |
-| M2 | 0 | 48 | 0 | 25 Nov: 13 tasks ready; M2-06 labelled priority:high, since it starts both seven-task chains; M2-11, M2-20 and M2-25 split into M2-46 to M2-48 |
-| M3 | 0 | 3 | 0 | 25 Nov: its three spikes are ready; the rest is decomposed at about 70% of M2 |
+| M1 | 45 | 6 | 1 | 30 Nov: M1-33, M1-41, M1-38, M1-50 (eight sample paintings) and M1-31 (the app's UI tests on lavapipe in CI) merged; M1-28 in progress. Left: M1-39 → M1-51 (the app on Windows), M1-40 after M1-28, M1-42, M1-49 and M1-52, filed from M1-50's review. 6 tasks closed in the week to 29 Nov. 25 Nov: the walking skeleton runs in the app (M1-26, M1-27; [screenshot](product/screens/m1-walking-skeleton.png)); E1.4 closed with its demo ([Standard against the engine](product/screens/m1-first-light.png)). Left: benchmarks (M1-33, M1-28), the app in CI (M1-31, M1-51), CI and build clean-ups (M1-38 to M1-41), M1-42, M1-49 and M1-50. 17 tasks closed in the week to 22 Nov, 11 in the seven days to 24 Nov |
+| M2 | 0 | 50 | 0 | 30 Nov: none started; 15 ready, M2-06 still first in line; M2-49 and M2-50 filed from M1-31's review. 25 Nov: 13 tasks ready; M2-06 labelled priority:high, since it starts both seven-task chains; M2-11, M2-20 and M2-25 split into M2-46 to M2-48 |
+| M3 | 0 | 3 | 0 | 30 Nov: the three spikes are still ready and not started, with the light and engine lanes idle; they should land before M3 is decomposed, at about 70% of M2. 25 Nov: its three spikes are ready; the rest is decomposed at about 70% of M2 |
 
 ## The task file
 
