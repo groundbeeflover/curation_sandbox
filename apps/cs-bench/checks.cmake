@@ -2,8 +2,9 @@
 #
 # Checks of cs-bench's command line (M1-28, issue #83), registered in CMakeLists.txt:
 #
-#   CHECK=usage          mistakes on the command line exit with 2 and print the usage, before any
-#                        device is made; a scene folder that does not exist exits with 1.
+#   CHECK=usage          mistakes on the command line exit with 2 and print the usage, and a
+#                        scene folder that does not exist exits with 1, all before any device is
+#                        made: it needs none, and never skips.
 #   CHECK=device-report  `cs-bench --device-report` exits with 0 and prints the device report
 #                        (cs::gpu::DeviceReport::to_string), then the machine's slug and the CPU's
 #                        slug and name, each slug as perf-compare.py reads one.
@@ -110,11 +111,11 @@ if(CHECK STREQUAL "usage")
         fail("a usage error wrote ${out}")
     endif()
 
-    # A missing folder is not a usage error, and fails before any frame. With no device it fails
-    # on the device instead: either way, exit code 1 and no result.
+    # A missing folder is not a usage error, and is reported before the device is made.
     set(what "a scene folder that does not exist")
     run_cs_bench("${what}" "${WORK_DIR}/no-such-scene" --out "${out}")
     expect_exit("${what}" 1)
+    expect_match("${what}" "no scene folder at ")
     if(EXISTS "${out}")
         fail("${what}: wrote ${out}")
     endif()

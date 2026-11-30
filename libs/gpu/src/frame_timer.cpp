@@ -84,11 +84,19 @@ FrameTimer::~FrameTimer() {
 // Vulkan's destroy functions ignore VK_NULL_HANDLE, which a constructor that failed part way
 // leaves behind.
 void FrameTimer::destroy() noexcept {
+    std::array<VkFence, frames_in_flight> pending{};
+    std::uint32_t count = 0;
     for (const Frame& frame : frames_) {
         if (frame.pending)
-            vkWaitForFences(device_, 1, &frame.done, VK_TRUE, frame_timeout_ns);
-        vkDestroyFence(device_, frame.done, nullptr);
+            pending[count++] = frame.done;
     }
+    // A frame still running when the wait gives up must finish before its command buffer, its
+    // fence and what it draws with are freed.
+    if (count > 0 &&
+        vkWaitForFences(device_, count, pending.data(), VK_TRUE, frame_timeout_ns) != VK_SUCCESS)
+        vkDeviceWaitIdle(device_);
+    for (const Frame& frame : frames_)
+        vkDestroyFence(device_, frame.done, nullptr);
     vkDestroyQueryPool(device_, queries_, nullptr);
     vkDestroyCommandPool(device_, pool_, nullptr); // frees the command buffers
 }

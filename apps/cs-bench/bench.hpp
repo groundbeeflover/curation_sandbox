@@ -45,15 +45,17 @@ struct Measurement {
     std::vector<double> frame_times_s;  // one per timed frame: the CPU's wall clock, start to start
     std::vector<double> gpu_times_s;    // one per timed frame, from timestamps
     double load_time_s = 0.0;           // opening the scene to the end of its first frame
-    std::uint64_t gpu_memory_bytes = 0; // the most VMA held on the device during the run
+    std::uint64_t gpu_memory_bytes = 0; // the most VMA held on the device, staging included
     std::uint64_t process_memory_bytes = 0; // peak resident, less gpu_memory_bytes on a cpu device
 };
 
 // Opens the scene, draws its first frame (the load time ends when the GPU has finished it) and
 // warm_up_frames more from the start of the path, then times settings.frames frames along the
 // path with up to gpu::FrameTimer::frames_in_flight in flight.
-// A frame's time runs from the start of its recording to the start of the next frame's; the
-// last's ends when every frame has finished. The scene's problems (a part the world or the GPU
+// A frame's time runs from the start of its recording to the start of the next frame's, the
+// last's to the return of its submit(): with frames in flight, the time the frame took the CPU,
+// waiting for a frame slot included. The device should be made for the run: its peak memory
+// since it was made is the run's. The scene's problems (a part the world or the GPU
 // cannot show) are warnings on stderr. Throws std::runtime_error for a scene with no viewpoint,
 // and as the document, the world and the gpu module do.
 Measurement run(const cs::gpu::Device& device, const RunSettings& settings);

@@ -13,6 +13,7 @@
 
 #include <vk_mem_alloc.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -124,6 +125,17 @@ class ValidationUnavailableError : public std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Everything allocated through a device's VMA allocator, from vmaCalculateStatistics: every
+// scene, target and buffer alive on it.
+struct MemoryInUse {
+    std::uint64_t allocations = 0;      // VMA allocations alive
+    std::uint64_t allocation_bytes = 0; // their sizes
+    std::uint64_t block_bytes = 0;      // the device memory VMA holds for them, free space included
+    // The most block_bytes has been since the device was made, counted at every allocation of
+    // device memory: memory already freed again, such as a scene's staging buffers, included.
+    std::uint64_t peak_block_bytes = 0;
+};
+
 // Vulkan 1.3 with dynamic rendering, synchronization2, buffer device address and shader draw
 // parameters (SV_VertexID) enabled, and a VMA allocator that can allocate buffers with device
 // addresses.
@@ -169,18 +181,19 @@ class Device {
     std::uint32_t queue_family_ = 0;
     VmaAllocator allocator_ = VK_NULL_HANDLE;
     DeviceReport report_;
+    // The device memory VMA holds and the most it has held, kept by its allocation callbacks,
+    // which may run on any thread.
+    std::atomic<std::uint64_t> memory_bytes_{0};
+    std::atomic<std::uint64_t> peak_memory_bytes_{0};
     std::vector<std::string> extensions_;
     std::vector<std::string> instance_extensions_;
 
+    static void VKAPI_PTR on_allocate(VmaAllocator, std::uint32_t, VkDeviceMemory,
+                                      VkDeviceSize size, void* device);
+    static void VKAPI_PTR on_free(VmaAllocator, std::uint32_t, VkDeviceMemory, VkDeviceSize size,
+                                  void* device);
     void destroy() noexcept;
-};
-
-// Everything allocated through a device's VMA allocator, from vmaCalculateStatistics: every
-// scene, target and buffer alive on it.
-struct MemoryInUse {
-    std::uint64_t allocations = 0;      // VMA allocations alive
-    std::uint64_t allocation_bytes = 0; // their sizes
-    std::uint64_t block_bytes = 0;      // the device memory VMA holds for them, free space included
+    friend MemoryInUse memory_in_use(const Device& device);
 };
 
 [[nodiscard]] MemoryInUse memory_in_use(const Device& device);

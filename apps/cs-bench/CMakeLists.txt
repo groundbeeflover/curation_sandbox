@@ -55,10 +55,11 @@ if(CS_BUILD_TESTS)
                 -D "WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/check-${check}"
                 -D "CHECK=${check}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/checks.cmake")
-        set_tests_properties("${name}" PROPERTIES
-            LABELS "${labels}"
-            SKIP_REGULAR_EXPRESSION "cs-bench check skipped: no Vulkan device"
-            TIMEOUT 120)
+        set_tests_properties("${name}" PROPERTIES LABELS "${labels}" TIMEOUT 120)
+        if("gpu" IN_LIST labels)
+            set_tests_properties("${name}" PROPERTIES
+                SKIP_REGULAR_EXPRESSION "cs-bench check skipped: no Vulkan device")
+        endif()
     endfunction()
     cs_bench_check(usage "a mistaken command line is a usage error" "bench")
     cs_bench_check(device-report "--device-report prints the device and the slugs" "bench;gpu")

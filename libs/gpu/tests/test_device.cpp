@@ -843,3 +843,35 @@ TEST_CASE("device: only one Device may be alive at a time", "[gpu]") {
     const Device second{test_options()};
     CHECK(second.device() != VK_NULL_HANDLE);
 }
+
+// ---- Issue #83 (M1-28), review: the peak of device memory, for the benchmark's GPU memory -----
+
+TEST_CASE("device: memory_in_use's peak counts device memory freed again since", "[gpu]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const cs::gpu::MemoryInUse before = cs::gpu::memory_in_use(*gpu);
+    CHECK(before.peak_block_bytes >= before.block_bytes);
+
+    // A dedicated allocation, as a large staging buffer gets: its own device memory.
+    constexpr VkDeviceSize size = VkDeviceSize{64} << 20;
+    VkBufferCreateInfo buffer_info{};
+    buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buffer_info.size = size;
+    buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VmaAllocationCreateInfo allocation_info{};
+    allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
+    allocation_info.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    REQUIRE(vmaCreateBuffer(gpu->allocator(), &buffer_info, &allocation_info, &buffer, &allocation,
+                            nullptr) == VK_SUCCESS);
+    const cs::gpu::MemoryInUse during = cs::gpu::memory_in_use(*gpu);
+    vmaDestroyBuffer(gpu->allocator(), buffer, allocation);
+    const cs::gpu::MemoryInUse after = cs::gpu::memory_in_use(*gpu);
+
+    CHECK(during.block_bytes >= before.block_bytes + size);
+    CHECK(during.peak_block_bytes >= during.block_bytes);
+    // Freed again, the memory leaves block_bytes but stays in the peak.
+    CHECK(after.block_bytes == before.block_bytes);
+    CHECK(after.peak_block_bytes == during.peak_block_bytes);
+    CHECK(after.peak_block_bytes >= before.block_bytes + size);
+}

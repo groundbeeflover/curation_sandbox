@@ -78,19 +78,21 @@ Measurement run(const cs::gpu::Device& device, const RunSettings& settings) {
     const cs::world::Camera& start = world.cameras.front();
     const double ev100 = start.ev100.value_or(fallback_ev100);
     // Each frame as the app draws it: the Standard tier's pass, then the tone map into the
-    // display image. submit() records the frame before it returns, so the camera may be a
-    // temporary.
-    const auto draw = [&](const cs::world::Camera& camera) {
-        timer.submit([&tier, &tone_map, &camera, ev100](auto commands) {
-            tier.record(commands, camera);
-            tone_map.record(commands, ev100);
-        });
+    // display image. The function is made once, so that a frame allocates nothing; the camera
+    // goes to the GPU as push constants, so frames in flight do not share it.
+    cs::world::Camera camera = start;
+    const cs::gpu::FrameTimer::RecordFunction record = [&](auto commands) {
+        tier.record(commands, camera);
+        tone_map.record(commands, ev100);
+    };
+    const auto draw = [&](const cs::world::Camera& next) {
+        camera = next;
+        timer.submit(record);
     };
 
     draw(start); // the path's first camera
     timer.wait();
     measured.load_time_s = seconds(Clock::now() - open);
-    measured.gpu_memory_bytes = cs::gpu::memory_in_use(device).block_bytes;
 
     for (std::uint32_t i = 0; i < warm_up_frames; ++i) {
         draw(start);
@@ -98,15 +100,16 @@ Measurement run(const cs::gpu::Device& device, const RunSettings& settings) {
     timer.wait();
     const std::size_t untimed = timer.submitted();
 
-    // Each frame's start, then the end of the last.
+    // Each frame's start, then when the last one's submit() returned, where the next would start:
+    // each frame's time is the time its submit() took, waiting for a frame slot included.
     std::vector<Clock::time_point> starts;
     starts.reserve(std::size_t{settings.frames} + 1);
     for (std::uint32_t i = 0; i < settings.frames; ++i) {
         starts.push_back(Clock::now());
         draw(camera_on_path(start, i, settings.frames));
     }
-    timer.wait();
     starts.push_back(Clock::now());
+    timer.wait();
 
     measured.frame_times_s.reserve(settings.frames);
     for (std::size_t i = 0; i + 1 < starts.size(); ++i) {
@@ -116,8 +119,8 @@ Measurement run(const cs::gpu::Device& device, const RunSettings& settings) {
     const std::vector<double>& gpu_times = timer.gpu_times_s();
     measured.gpu_times_s.assign(gpu_times.begin() + static_cast<std::ptrdiff_t>(untimed),
                                 gpu_times.end());
-    measured.gpu_memory_bytes =
-        std::max(measured.gpu_memory_bytes, cs::gpu::memory_in_use(device).block_bytes);
+    // The device was made for this run, so its peak is the run's: the scene's staging included.
+    measured.gpu_memory_bytes = cs::gpu::memory_in_use(device).peak_block_bytes;
     // On a cpu device (lavapipe) the device memory is the process's own: left out of the
     // process's, so that the two budgets do not count it twice (perf-compare.py --help).
     const std::uint64_t resident = peak_resident_bytes();

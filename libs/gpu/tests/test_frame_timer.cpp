@@ -638,3 +638,23 @@ TEST_CASE("frame timer: destroying the timer with frames in flight, without wait
     check_times(again.gpu_times_s());
     CHECK(buffer->read()[0] == next_value);
 }
+
+// ---- Review: destroyed straight after record throws --------------------------------------------
+
+TEST_CASE("frame timer: a timer destroyed straight after record throws, its command buffer still "
+          "recording, is validation-clean",
+          "[gpu]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const auto failing = [](VkCommandBuffer) { throw RecordFailure("deliberate record failure"); };
+    SECTION("with no frame in flight") {
+        FrameTimer timer(*gpu);
+        CHECK_THROWS_AS(timer.submit(failing), RecordFailure);
+    }
+    SECTION("with a frame in flight") {
+        FrameTimer timer(*gpu);
+        timer.submit([](VkCommandBuffer) {});
+        CHECK_THROWS_AS(timer.submit(failing), RecordFailure);
+        CHECK(timer.submitted() == 1);
+    }
+    CHECK(gpu->wait_idle() == VK_SUCCESS);
+}

@@ -26,8 +26,10 @@
 namespace cs::gpu {
 
 // Owns a command pool with one command buffer and one fence per frame in flight, and a query
-// pool of two timestamps per frame in flight, all made once. Destroy it before its Device; the
-// destructor waits for the frames in flight (up to a minute) first.
+// pool of two timestamps per frame in flight, all made once. Destroy it before its Device, and
+// before anything its frames use: the destructor waits for the frames in flight first, up to a
+// minute, and then, if they have not finished (a hung device), for the whole device. submit() and
+// wait() use the device's queue, so not while another thread uses that queue.
 class FrameTimer {
   public:
     static constexpr std::uint32_t frames_in_flight = 2;

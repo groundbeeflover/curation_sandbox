@@ -393,6 +393,11 @@ Device::Device(const DeviceOptions& options) {
         allocator_info.device = device_;
         allocator_info.instance = instance_;
         allocator_info.pVulkanFunctions = &functions;
+        VmaDeviceMemoryCallbacks memory_callbacks{}; // copied by the allocator
+        memory_callbacks.pfnAllocate = &Device::on_allocate;
+        memory_callbacks.pfnFree = &Device::on_free;
+        memory_callbacks.pUserData = this; // a Device does not move
+        allocator_info.pDeviceMemoryCallbacks = &memory_callbacks;
         if (const VkResult result = vmaCreateAllocator(&allocator_info, &allocator_);
             result != VK_SUCCESS)
             throw std::runtime_error("cs::gpu::Device: creating the VMA allocator failed (" +
@@ -461,6 +466,20 @@ VkResult Device::wait_idle() const {
     return vkDeviceWaitIdle(device_);
 }
 
+void VKAPI_PTR Device::on_allocate(VmaAllocator, std::uint32_t, VkDeviceMemory, VkDeviceSize size,
+                                   void* device) {
+    Device& self = *static_cast<Device*>(device);
+    const std::uint64_t now = self.memory_bytes_.fetch_add(size) + size;
+    std::uint64_t peak = self.peak_memory_bytes_.load();
+    while (now > peak && !self.peak_memory_bytes_.compare_exchange_weak(peak, now)) {
+    }
+}
+
+void VKAPI_PTR Device::on_free(VmaAllocator, std::uint32_t, VkDeviceMemory, VkDeviceSize size,
+                               void* device) {
+    static_cast<Device*>(device)->memory_bytes_.fetch_sub(size);
+}
+
 MemoryInUse memory_in_use(const Device& device) {
     VmaTotalStatistics statistics{};
     vmaCalculateStatistics(device.allocator(), &statistics);
@@ -468,6 +487,7 @@ MemoryInUse memory_in_use(const Device& device) {
     in_use.allocations = statistics.total.statistics.allocationCount;
     in_use.allocation_bytes = statistics.total.statistics.allocationBytes;
     in_use.block_bytes = statistics.total.statistics.blockBytes;
+    in_use.peak_block_bytes = device.peak_memory_bytes_.load();
     return in_use;
 }
 

@@ -104,6 +104,9 @@ Arguments parse_arguments(int argc, char* argv[]) {
             throw UsageError("--device-report takes nothing else: cs-bench --device-report");
         }
         if (!arg.starts_with("--")) {
+            if (arg.empty()) {
+                throw UsageError("an empty scene folder");
+            }
             if (have_scene) {
                 throw UsageError("more than one scene folder: \"" + std::string(arg) + "\"");
             }
@@ -230,6 +233,11 @@ std::string fixed(double value, int decimals, std::string_view unit) {
 }
 
 int run(const Arguments& arguments) {
+    // Before the device, which takes a while and may be missing: a mistyped folder is the error
+    // to report.
+    if (!fs::is_directory(arguments.run.scene)) {
+        throw std::runtime_error("no scene folder at " + arguments.run.scene.string());
+    }
     const ValidationCounter validation;
     ordered_json result;
     cs_bench::Measurement m;
@@ -278,6 +286,7 @@ int run(const Arguments& arguments) {
         std::ofstream file(arguments.out, std::ios::binary | std::ios::trunc);
         // A device name need not be UTF-8: replace such bytes rather than fail.
         file << result.dump(2, ' ', false, ordered_json::error_handler_t::replace) << '\n';
+        file.close(); // so that a failure to flush the last bytes is seen
         if (!file) {
             throw std::runtime_error("cannot write " + arguments.out.string());
         }
