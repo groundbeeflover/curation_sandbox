@@ -17,8 +17,8 @@
 // (bench/baselines/<machine>/<scene>-<tier>.json) and choose the budgets that apply.
 
 #include "bench.hpp"
-#include "cs_bench_revision.hpp"
 #include "machine.hpp"
+#include "revision.hpp"
 
 #include <cs/core/image_io.hpp>
 #include <cs/gpu/device.hpp>
@@ -54,8 +54,9 @@ constexpr std::string_view usage =
     "                [--frames 600]\n"
     "       cs-bench --device-report\n"
     "\n"
-    "Opens the scene, draws its first frame, then --frames frames along a scripted camera path,\n"
-    "offscreen, and writes the result scripts/perf-compare.py reads: frame and GPU time\n"
+    "Opens the scene, draws its first frame and a short warm-up, then --frames frames along a\n"
+    "scripted camera path, offscreen, and writes the result scripts/perf-compare.py reads: frame "
+    "and GPU time\n"
     "percentiles, GPU and process memory, the load time, the device and the source revision.\n"
     "The scene's name is its folder's, a lower-case slug such as empty-room. Only the Standard\n"
     "tier exists yet. --device-report prints the Vulkan device and the machine's and CPU's\n"
@@ -81,17 +82,11 @@ struct Arguments {
     fs::path out;
 };
 
-// The scene folder's name: its last component, ignoring a trailing separator.
+// The scene folder's name: its last component, ignoring a trailing separator, "." and "..".
 std::string folder_name(const fs::path& folder) {
-    fs::path normal = folder.lexically_normal();
+    fs::path normal = fs::absolute(folder).lexically_normal();
     if (normal.filename().empty()) {
         normal = normal.parent_path();
-    }
-    if (normal.filename() == "." || normal.filename() == ".." || normal.filename().empty()) {
-        normal = fs::absolute(normal).lexically_normal();
-        if (normal.filename().empty()) {
-            normal = normal.parent_path();
-        }
     }
     return normal.filename().string();
 }
@@ -213,10 +208,6 @@ std::string api_version(std::uint32_t version) {
            std::to_string(VK_API_VERSION_PATCH(version));
 }
 
-std::string brand_or_unknown(const std::string& brand) {
-    return brand.empty() ? std::string("unknown") : brand;
-}
-
 int print_device_report() {
     const ValidationCounter validation;
     {
@@ -225,28 +216,23 @@ int print_device_report() {
         const std::string brand = cs_bench::cpu_brand();
         std::cout << report.to_string()
                   << "\nmachine: " << cs_bench::gpu_slug(report.name, report.driver)
-                  << "\ncpu: " << cs_bench::cpu_slug(brand) << " (" << brand_or_unknown(brand)
-                  << ")\n";
+                  << "\ncpu: " << cs_bench::cpu_slug(brand) << " ("
+                  << (brand.empty() ? "unknown" : brand) << ")\n";
     }
     validation.throw_if_reported();
     return 0;
 }
 
-std::string megabytes(std::uint64_t bytes) {
+std::string fixed(double value, int decimals, std::string_view unit) {
     std::ostringstream out;
-    out << std::fixed << std::setprecision(1) << static_cast<double>(bytes) / 1e6 << " MB";
-    return out.str();
-}
-
-std::string milliseconds(double s) {
-    std::ostringstream out;
-    out << std::fixed << std::setprecision(2) << s * 1e3 << " ms";
+    out << std::fixed << std::setprecision(decimals) << value << ' ' << unit;
     return out.str();
 }
 
 int run(const Arguments& arguments) {
     const ValidationCounter validation;
     ordered_json result;
+    cs_bench::Measurement m;
     {
         const cs::gpu::Device device(device_options());
         const cs::gpu::DeviceReport& report = device.report();
@@ -256,39 +242,34 @@ int run(const Arguments& arguments) {
         if (report.validation) {
             std::cerr << "cs-bench: warning: the validation layer is on: times are inflated\n";
         }
-        const cs_bench::Measurement m = cs_bench::run(device, arguments.run);
+        m = cs_bench::run(device, arguments.run);
 
-        // On a cpu device (lavapipe) the device memory is the process's own: left out of the
-        // process's, so that the two budgets do not count it twice (perf-compare.py --help).
-        const std::uint64_t process_bytes = report.type != "cpu" ? m.peak_resident_bytes
-                                            : m.peak_resident_bytes > m.gpu_memory_bytes
-                                                ? m.peak_resident_bytes - m.gpu_memory_bytes
-                                                : 0;
-        const std::string brand = cs_bench::cpu_brand();
         result["schema"] = 1;
         result["scene"] = arguments.scene_name;
         result["tier"] = "standard";
         result["size"] = {arguments.run.width, arguments.run.height};
         result["frames"] = arguments.run.frames;
         result["machine"] = cs_bench::gpu_slug(report.name, report.driver);
-        result["cpu"] = cs_bench::cpu_slug(brand);
+        result["cpu"] = cs_bench::cpu_slug(cs_bench::cpu_brand());
         result["device"] = {{"name", report.name},
-                            {"type", report.type},
+                            {"type", cs::gpu::to_string(report.type)},
                             {"driver", report.driver_info},
                             {"api_version", api_version(report.api_version)}};
         result["git_revision"] = cs_bench::git_revision;
-        ordered_json& metrics = result["metrics"];
-        metrics["frame_time_p50_s"] = cs_bench::percentile(m.frame_times_s, 0.50);
-        metrics["frame_time_p95_s"] = cs_bench::percentile(m.frame_times_s, 0.95);
-        metrics["frame_time_p99_s"] = cs_bench::percentile(m.frame_times_s, 0.99);
-        metrics["gpu_time_p50_s"] = cs_bench::percentile(m.gpu_times_s, 0.50);
-        metrics["gpu_time_p95_s"] = cs_bench::percentile(m.gpu_times_s, 0.95);
-        metrics["gpu_time_p99_s"] = cs_bench::percentile(m.gpu_times_s, 0.99);
-        metrics["gpu_memory_bytes"] = m.gpu_memory_bytes;
-        metrics["process_memory_bytes"] = process_bytes;
-        metrics["load_time_s"] = m.load_time_s;
     }
     validation.throw_if_reported();
+
+    const cs_bench::Percentiles frame = cs_bench::percentiles(m.frame_times_s);
+    const cs_bench::Percentiles gpu = cs_bench::percentiles(m.gpu_times_s);
+    result["metrics"] = {{"frame_time_p50_s", frame.p50},
+                         {"frame_time_p95_s", frame.p95},
+                         {"frame_time_p99_s", frame.p99},
+                         {"gpu_time_p50_s", gpu.p50},
+                         {"gpu_time_p95_s", gpu.p95},
+                         {"gpu_time_p99_s", gpu.p99},
+                         {"gpu_memory_bytes", m.gpu_memory_bytes},
+                         {"process_memory_bytes", m.process_memory_bytes},
+                         {"load_time_s", m.load_time_s}};
 
     if (arguments.out.has_parent_path()) {
         fs::create_directories(arguments.out.parent_path());
@@ -302,22 +283,21 @@ int run(const Arguments& arguments) {
         }
     }
 
-    const ordered_json& metrics = result["metrics"];
-    const auto time = [&](const char* name) { return milliseconds(metrics[name].get<double>()); };
-    const auto bytes = [&](const char* name) {
-        return megabytes(metrics[name].get<std::uint64_t>());
+    const auto ms = [](double s) { return fixed(s * 1e3, 2, "ms"); };
+    const auto mb = [](std::uint64_t bytes) {
+        return fixed(static_cast<double>(bytes) / 1e6, 1, "MB");
     };
     std::cout << "cs-bench: " << arguments.scene_name << ", Standard tier, " << arguments.run.width
               << "x" << arguments.run.height << ", " << arguments.run.frames << " frames on "
               << result["device"]["name"].get<std::string>() << " ("
               << result["machine"].get<std::string>() << ", " << result["cpu"].get<std::string>()
-              << "), git " << result["git_revision"].get<std::string>() << '\n'
-              << "  frame time p50 " << time("frame_time_p50_s") << ", p95 "
-              << time("frame_time_p95_s") << ", p99 " << time("frame_time_p99_s") << '\n'
-              << "  GPU time   p50 " << time("gpu_time_p50_s") << ", p95 " << time("gpu_time_p95_s")
-              << ", p99 " << time("gpu_time_p99_s") << '\n'
-              << "  load " << time("load_time_s") << ", GPU memory " << bytes("gpu_memory_bytes")
-              << ", process memory " << bytes("process_memory_bytes") << '\n'
+              << "), git " << cs_bench::git_revision << '\n'
+              << "  frame time p50 " << ms(frame.p50) << ", p95 " << ms(frame.p95) << ", p99 "
+              << ms(frame.p99) << '\n'
+              << "  GPU time   p50 " << ms(gpu.p50) << ", p95 " << ms(gpu.p95) << ", p99 "
+              << ms(gpu.p99) << '\n'
+              << "  load " << ms(m.load_time_s) << ", GPU memory " << mb(m.gpu_memory_bytes)
+              << ", process memory " << mb(m.process_memory_bytes) << '\n'
               << "  " << arguments.out.string() << '\n';
     return 0;
 }

@@ -46,7 +46,7 @@ struct Measurement {
     std::vector<double> gpu_times_s;    // one per timed frame, from timestamps
     double load_time_s = 0.0;           // opening the scene to the end of its first frame
     std::uint64_t gpu_memory_bytes = 0; // the most VMA held on the device during the run
-    std::uint64_t peak_resident_bytes = 0; // the process's, device memory included on a cpu device
+    std::uint64_t process_memory_bytes = 0; // peak resident, less gpu_memory_bytes on a cpu device
 };
 
 // Opens the scene, draws its first frame (the load time ends when the GPU has finished it) and

@@ -169,19 +169,18 @@ int type_rank(VkPhysicalDeviceType type) {
     }
 }
 
-// DeviceReport::type: the words of the result schema of scripts/perf-compare.py.
-const char* type_name(VkPhysicalDeviceType type) {
+DeviceType device_type(VkPhysicalDeviceType type) {
     switch (type) {
     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
-        return "discrete";
+        return DeviceType::discrete;
     case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
-        return "integrated";
+        return DeviceType::integrated;
     case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
-        return "virtual";
+        return DeviceType::virtual_gpu;
     case VK_PHYSICAL_DEVICE_TYPE_CPU:
-        return "cpu";
+        return DeviceType::cpu;
     default:
-        return "other";
+        return DeviceType::other;
     }
 }
 
@@ -206,13 +205,29 @@ vkb::PhysicalDevice choose_device(const std::vector<vkb::PhysicalDevice>& device
 
 } // namespace
 
+std::string_view to_string(DeviceType type) {
+    switch (type) {
+    case DeviceType::integrated:
+        return "integrated";
+    case DeviceType::discrete:
+        return "discrete";
+    case DeviceType::virtual_gpu:
+        return "virtual";
+    case DeviceType::cpu:
+        return "cpu";
+    case DeviceType::other:
+        break;
+    }
+    return "other";
+}
+
 std::string DeviceReport::to_string() const {
     std::ostringstream out;
     out << "device: " << name << '\n'
         << "driver: " << driver << " (" << driver_info << ")\n"
         << "Vulkan: " << VK_API_VERSION_MAJOR(api_version) << '.'
         << VK_API_VERSION_MINOR(api_version) << '.' << VK_API_VERSION_PATCH(api_version) << '\n'
-        << "type: " << type << '\n'
+        << "type: " << gpu::to_string(type) << '\n'
         << "ray query: " << (ray_query ? "yes" : "no") << '\n'
         << "validation: " << (validation ? "on" : "off");
     return out.str();
@@ -393,7 +408,7 @@ Device::Device(const DeviceOptions& options) {
         report_.driver = properties_12.driverName;
         report_.driver_info = properties_12.driverInfo;
         report_.api_version = properties.properties.apiVersion;
-        report_.type = type_name(properties.properties.deviceType);
+        report_.type = device_type(properties.properties.deviceType);
         report_.ray_query =
             contains(chosen.get_available_extensions(), VK_KHR_RAY_QUERY_EXTENSION_NAME);
         report_.validation = validation;

@@ -40,8 +40,13 @@ std::string cpu_brand();
 // peak working set); 0 when unknown.
 std::uint64_t peak_resident_bytes();
 
-// The p-th percentile of the values, p in (0, 1], by the nearest rank: the smallest value with at
-// least p of the values at or below it. 0 for no values.
-double percentile(std::span<const double> values, double p);
+// The 50th, 95th and 99th percentiles of the values, by the nearest rank: the p-th is the smallest
+// value with at least p of the values at or below it. All 0 for no values.
+struct Percentiles {
+    double p50 = 0.0;
+    double p95 = 0.0;
+    double p99 = 0.0;
+};
+Percentiles percentiles(std::span<const double> values);
 
 } // namespace cs_bench

@@ -54,15 +54,20 @@ struct DeviceOptions {
     std::vector<std::string> optional_instance_extensions;
 };
 
+// VkPhysicalDeviceProperties::deviceType. A cpu device (lavapipe) keeps its device memory in the
+// process's own.
+enum class DeviceType { other, integrated, discrete, virtual_gpu, cpu };
+
+// "other", "integrated", "discrete", "virtual" or "cpu": Vulkan's names, without its suffixes.
+[[nodiscard]] std::string_view to_string(DeviceType type);
+
 // What was chosen, for logs and CI: printed by to_string() as one line per field.
 struct DeviceReport {
     std::string name;              // VkPhysicalDeviceProperties::deviceName, "llvmpipe (LLVM ...)"
     std::string driver;            // VkPhysicalDeviceVulkan12Properties::driverName, "llvmpipe"
     std::string driver_info;       // driverInfo, "Mesa 26.2.6 (LLVM ...)"
     std::uint32_t api_version = 0; // the device's VK_MAKE_API_VERSION
-    // VkPhysicalDeviceProperties::deviceType: "discrete", "integrated", "virtual", "cpu"
-    // (lavapipe, whose device memory is the process's own) or "other".
-    std::string type;
+    DeviceType type = DeviceType::other;
     bool ray_query = false;  // VK_KHR_ray_query is available (not enabled by this device)
     bool validation = false; // the Khronos validation layer is active on the instance
 
@@ -101,8 +106,9 @@ ValidationHandler set_validation_handler(ValidationHandler handler);
 // Whether the environment variable CS_REQUIRE_GPU is set, and neither empty nor "0". CI and /ship
 // set it: then no Vulkan device, or in a debug build no validation layer, is a failure rather than
 // something to skip or do without (ADR 0010, ADR 0011). The GPU tests, the integration tests,
-// cs-render and the app all ask here rather than read it themselves; only cs-render's CTest
-// checks (apps/cs-render/checks.cmake), a CMake script, read it the same way on their own.
+// cs-render, cs-bench and the app all ask here rather than read it themselves; only the CTest
+// checks of cs-render and cs-bench (apps/*/checks.cmake), CMake scripts, read it the same way on
+// their own.
 [[nodiscard]] bool gpu_required();
 
 // No Vulkan loader, no driver, or no device with Vulkan 1.3 and the features below (or none

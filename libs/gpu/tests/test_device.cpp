@@ -535,11 +535,12 @@ TEST_CASE("device: the report gives the device type, VkPhysicalDeviceProperties:
           "[gpu]") {
     const std::unique_ptr<Device> gpu = make_device();
     const cs::gpu::DeviceReport& report = gpu->report();
-    CAPTURE(report.type);
+    const std::string_view type = cs::gpu::to_string(report.type);
+    CAPTURE(type);
 
     constexpr std::array<std::string_view, 5> types{"discrete", "integrated", "virtual", "cpu",
                                                     "other"};
-    CHECK(std::find(types.begin(), types.end(), report.type) != types.end());
+    CHECK(std::find(types.begin(), types.end(), type) != types.end());
 
     VkPhysicalDeviceVulkan12Properties properties12{};
     properties12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
@@ -548,12 +549,12 @@ TEST_CASE("device: the report gives the device type, VkPhysicalDeviceProperties:
     properties.pNext = &properties12;
     vkGetPhysicalDeviceProperties2(gpu->physical_device(), &properties);
     CAPTURE(properties.properties.deviceType);
-    CHECK(report.type == type_name(properties.properties.deviceType));
+    CHECK(type == type_name(properties.properties.deviceType));
 
     // lavapipe is a CPU device, whose device memory is the process's own (device.hpp): the rule
     // that the benchmark's lavapipe run relies on.
     if (properties12.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
-        CHECK(report.type == "cpu");
+        CHECK(report.type == cs::gpu::DeviceType::cpu);
     }
 
     SECTION("to_string prints the type on a line of its own") {
@@ -567,7 +568,7 @@ TEST_CASE("device: the report gives the device type, VkPhysicalDeviceProperties:
         const std::string value = line_end == std::string::npos
                                       ? text.substr(value_at)
                                       : text.substr(value_at, line_end - value_at);
-        CHECK(value == report.type);
+        CHECK(value == type);
     }
 }
 

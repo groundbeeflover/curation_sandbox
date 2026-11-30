@@ -2,26 +2,24 @@
 
 #include "cs/gpu/frame_timer.hpp"
 
+#include "upload.hpp"
+
 #include <array>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 namespace cs::gpu {
 
 namespace {
 
+using detail::check;
+constexpr const char* who = "FrameTimer";
+
 // A minute, as for every frame the gpu module waits for (offscreen.cpp): it only keeps a lost or
 // hung device from blocking forever.
 constexpr std::uint64_t frame_timeout_ns = 60'000'000'000;
 
 constexpr std::uint32_t timestamps_per_frame = 2;
-
-void check(VkResult result, const char* what) {
-    if (result != VK_SUCCESS)
-        throw std::runtime_error(std::string("FrameTimer: ") + what + " failed (" +
-                                 std::to_string(static_cast<int>(result)) + ")");
-}
 
 } // namespace
 
@@ -47,7 +45,7 @@ FrameTimer::FrameTimer(const Device& device) : device_(device.device()), queue_(
         pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pool_info.queueFamilyIndex = device.queue_family();
         check(vkCreateCommandPool(device_, &pool_info, nullptr, &pool_),
-              "creating the command pool");
+              "creating the command pool", who);
 
         std::array<VkCommandBuffer, frames_in_flight> commands{};
         VkCommandBufferAllocateInfo allocate{};
@@ -56,7 +54,7 @@ FrameTimer::FrameTimer(const Device& device) : device_(device.device()), queue_(
         allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         allocate.commandBufferCount = frames_in_flight;
         check(vkAllocateCommandBuffers(device_, &allocate, commands.data()),
-              "allocating the command buffers");
+              "allocating the command buffers", who);
 
         VkFenceCreateInfo fence_info{};
         fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
@@ -64,7 +62,7 @@ FrameTimer::FrameTimer(const Device& device) : device_(device.device()), queue_(
         for (std::uint32_t i = 0; i < frames_in_flight; ++i) {
             frames_[i].commands = commands[i];
             check(vkCreateFence(device_, &fence_info, nullptr, &frames_[i].done),
-                  "creating a fence");
+                  "creating a fence", who);
         }
 
         VkQueryPoolCreateInfo query_info{};
@@ -72,7 +70,7 @@ FrameTimer::FrameTimer(const Device& device) : device_(device.device()), queue_(
         query_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
         query_info.queryCount = frames_in_flight * timestamps_per_frame;
         check(vkCreateQueryPool(device_, &query_info, nullptr, &queries_),
-              "creating the query pool");
+              "creating the query pool", who);
     } catch (...) {
         destroy();
         throw;
@@ -83,21 +81,16 @@ FrameTimer::~FrameTimer() {
     destroy();
 }
 
+// Vulkan's destroy functions ignore VK_NULL_HANDLE, which a constructor that failed part way
+// leaves behind.
 void FrameTimer::destroy() noexcept {
-    for (Frame& frame : frames_) {
-        if (frame.done == VK_NULL_HANDLE)
-            continue;
+    for (const Frame& frame : frames_) {
         if (frame.pending)
             vkWaitForFences(device_, 1, &frame.done, VK_TRUE, frame_timeout_ns);
         vkDestroyFence(device_, frame.done, nullptr);
-        frame = {};
     }
-    if (queries_ != VK_NULL_HANDLE)
-        vkDestroyQueryPool(device_, queries_, nullptr);
-    if (pool_ != VK_NULL_HANDLE)
-        vkDestroyCommandPool(device_, pool_, nullptr); // frees the command buffers
-    queries_ = VK_NULL_HANDLE;
-    pool_ = VK_NULL_HANDLE;
+    vkDestroyQueryPool(device_, queries_, nullptr);
+    vkDestroyCommandPool(device_, pool_, nullptr); // frees the command buffers
 }
 
 void FrameTimer::finish(std::uint32_t slot) {
@@ -107,14 +100,14 @@ void FrameTimer::finish(std::uint32_t slot) {
     const VkResult waited = vkWaitForFences(device_, 1, &frame.done, VK_TRUE, frame_timeout_ns);
     if (waited == VK_TIMEOUT)
         throw std::runtime_error("FrameTimer: the GPU did not finish a frame within a minute");
-    check(waited, "waiting for a frame");
+    check(waited, "waiting for a frame", who);
 
     std::array<std::uint64_t, timestamps_per_frame> ticks{};
     check(vkGetQueryPoolResults(device_, queries_, slot * timestamps_per_frame,
                                 timestamps_per_frame, sizeof(ticks), ticks.data(),
                                 sizeof(std::uint64_t),
                                 VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
-          "reading the timestamps");
+          "reading the timestamps", who);
     frame.pending = false;
     // Modulo the valid bits, so that a counter that wrapped between the two still subtracts.
     gpu_times_s_.push_back(static_cast<double>((ticks[1] - ticks[0]) & mask_) * tick_s_);
@@ -126,25 +119,21 @@ void FrameTimer::submit(const RecordFunction& record) {
     // The oldest frame in flight: its time is read before its queries are reset.
     finish(slot);
 
-    // Resetting also ends a recording that an exception from record left open.
-    check(vkResetCommandBuffer(frame.commands, 0), "resetting a command buffer");
+    // Resetting also ends a recording that an exception from record left open: such a frame is
+    // not counted, and next_ stays on this slot.
+    check(vkResetCommandBuffer(frame.commands, 0), "resetting a command buffer", who);
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    check(vkBeginCommandBuffer(frame.commands, &begin), "beginning a command buffer");
+    check(vkBeginCommandBuffer(frame.commands, &begin), "beginning a command buffer", who);
     const std::uint32_t first = slot * timestamps_per_frame;
     vkCmdResetQueryPool(frame.commands, queries_, first, timestamps_per_frame);
     vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queries_, first);
-    try {
-        record(frame.commands);
-    } catch (...) {
-        vkResetCommandBuffer(frame.commands, 0);
-        throw;
-    }
+    record(frame.commands);
     vkCmdWriteTimestamp2(frame.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queries_, first + 1);
-    check(vkEndCommandBuffer(frame.commands), "ending a command buffer");
+    check(vkEndCommandBuffer(frame.commands), "ending a command buffer", who);
 
-    check(vkResetFences(device_, 1, &frame.done), "resetting a fence");
+    check(vkResetFences(device_, 1, &frame.done), "resetting a fence", who);
     VkCommandBufferSubmitInfo command_info{};
     command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
     command_info.commandBuffer = frame.commands;
@@ -154,7 +143,7 @@ void FrameTimer::submit(const RecordFunction& record) {
     submit_info.pCommandBufferInfos = &command_info;
     // On a failure the frame is not pending, so nothing waits for its unsignalled fence; the next
     // submit() to this slot resets it again.
-    check(vkQueueSubmit2(queue_, 1, &submit_info, frame.done), "submitting a frame");
+    check(vkQueueSubmit2(queue_, 1, &submit_info, frame.done), "submitting a frame", who);
     frame.pending = true;
     ++submitted_;
     next_ = (slot + 1) % frames_in_flight;

@@ -27,10 +27,6 @@ foreach(var CS_BENCH SCENE PERF_COMPARE WORK_DIR CHECK)
         message(FATAL_ERROR "checks.cmake: -D ${var}=... is required")
     endif()
 endforeach()
-if(NOT CHECK MATCHES "^(usage|device-report|run)$")
-    message(FATAL_ERROR "checks.cmake: CHECK is usage, device-report or run, not '${CHECK}'")
-endif()
-
 function(fail text)
     message(FATAL_ERROR "FAIL (${CHECK}): ${text}")
 endfunction()
@@ -43,7 +39,7 @@ if(DEFINED ENV{CS_REQUIRE_GPU} AND NOT "$ENV{CS_REQUIRE_GPU}" STREQUAL ""
 endif()
 
 # Runs cs-bench with ARGN and prints what it printed. Sets `exit_code` and `output` (stdout and
-# stderr together, Windows line ends made \n) and `stdout` in the caller. A sanitizer report fails
+# stderr together, Windows line ends made \n) in the caller. A sanitizer report fails
 # the check whatever the exit code. With no Vulkan device the check stops here: skipped, or failed
 # under CS_REQUIRE_GPU=1.
 function(run_cs_bench what)
@@ -68,7 +64,6 @@ function(run_cs_bench what)
     endif()
     set(exit_code "${result}" PARENT_SCOPE)
     set(output "${out}${err}" PARENT_SCOPE)
-    set(stdout "${out}" PARENT_SCOPE)
 endfunction()
 
 function(expect_exit what expected)
@@ -83,8 +78,9 @@ function(expect_match what regex)
     endif()
 endfunction()
 
-# A slug as perf-compare.py reads one.
+# A slug as perf-compare.py reads one, and a device type as DeviceReport names it.
 set(slug "[a-z0-9][a-z0-9.-]*")
+set(device_type "(discrete|integrated|virtual|cpu|other)")
 
 # --- CHECK=usage -----------------------------------------------------------------------------------
 
@@ -103,11 +99,9 @@ if(CHECK STREQUAL "usage")
             "an unknown option|${SCENE};--spp;64;--out;${out}"
             "--device-report with a scene|--device-report;${SCENE}"
             "a scene folder whose name is not a slug|${WORK_DIR}/Empty Room;--out;${out}")
-        string(FIND "${case}" "|" bar)
-        string(SUBSTRING "${case}" 0 ${bar} what)
-        math(EXPR start "${bar} + 1")
-        string(SUBSTRING "${case}" ${start} -1 args)
-        run_cs_bench("${what}" ${args})
+        string(REGEX MATCH "^([^|]*)\\|(.*)$" ignored "${case}")
+        set(what "${CMAKE_MATCH_1}")
+        run_cs_bench("${what}" ${CMAKE_MATCH_2})
         expect_exit("${what}" 2)
         expect_match("${what}" "usage: cs-bench")
         message(STATUS "ok: ${what} is a usage error")
@@ -125,11 +119,10 @@ if(CHECK STREQUAL "usage")
         fail("${what}: wrote ${out}")
     endif()
     message(STATUS "ok: ${what} fails with exit code 1")
-endif()
 
 # --- CHECK=device-report ---------------------------------------------------------------------------
 
-if(CHECK STREQUAL "device-report")
+elseif(CHECK STREQUAL "device-report")
     set(what "--device-report")
     run_cs_bench("${what}" --device-report)
     if(skipped)
@@ -138,14 +131,13 @@ if(CHECK STREQUAL "device-report")
     expect_exit("${what}" 0)
     # DeviceReport::to_string, then the slugs: the GPU, its driver, the API version and the type.
     expect_match("${what}" "device: [^\n]+\ndriver: [^\n]+\nVulkan: 1\\.([3-9]|[1-9][0-9])\\.[0-9]+\n")
-    expect_match("${what}" "\ntype: (discrete|integrated|virtual|cpu|other)\n")
+    expect_match("${what}" "\ntype: ${device_type}\n")
     expect_match("${what}" "\nmachine: ${slug}\ncpu: ${slug} \\([^\n]+\\)\n")
     message(STATUS "ok: ${what} prints the device, the machine's slug and the CPU's")
-endif()
 
 # --- CHECK=run -------------------------------------------------------------------------------------
 
-if(CHECK STREQUAL "run")
+elseif(CHECK STREQUAL "run")
     file(REMOVE_RECURSE "${WORK_DIR}")
     file(MAKE_DIRECTORY "${WORK_DIR}")
     # In a folder that does not exist yet: cs-bench makes it.
@@ -190,7 +182,7 @@ if(CHECK STREQUAL "run")
         endif()
     endforeach()
     result_value(device type)
-    if(NOT value MATCHES "^(discrete|integrated|virtual|cpu|other)$")
+    if(NOT value MATCHES "^${device_type}$")
         fail("${what}: device.type is '${value}'")
     endif()
     foreach(key name driver api_version)
@@ -227,6 +219,9 @@ if(CHECK STREQUAL "run")
         fail("${what} exited with '${result}', expected 0")
     endif()
     message(STATUS "ok: ${what} reads the result and passes")
+
+else()
+    message(FATAL_ERROR "checks.cmake: CHECK is usage, device-report or run, not '${CHECK}'")
 endif()
 
 message(STATUS "ok: every ${CHECK} check passed")

@@ -30,10 +30,8 @@ double seconds(Clock::duration duration) {
     return std::chrono::duration<double>(duration).count();
 }
 
-// v turned by angle_rad about the z axis.
-glm::dvec3 turned(const glm::dvec3& v, double angle_rad) {
-    const double c = std::cos(angle_rad);
-    const double s = std::sin(angle_rad);
+// v turned about the z axis by the angle whose cosine is c and sine s.
+glm::dvec3 turned(const glm::dvec3& v, double c, double s) {
     return {c * v.x - s * v.y, s * v.x + c * v.y, v.z};
 }
 
@@ -42,11 +40,14 @@ glm::dvec3 turned(const glm::dvec3& v, double angle_rad) {
 cs::world::Camera camera_on_path(const cs::world::Camera& start, std::uint32_t i, std::uint32_t n) {
     const double phase =
         n == 0 ? 0.0 : 2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(n);
+    const double wave = std::sin(phase);
+    const double c = std::cos(turn_rad * wave);
+    const double s = std::sin(turn_rad * wave);
     cs::world::Camera camera = start;
     const glm::dvec3 side = glm::cross(start.forward, start.up); // unit: they are perpendicular
-    camera.position_m = start.position_m + side * (sway_m * std::sin(phase));
-    camera.forward = turned(start.forward, turn_rad * std::sin(phase));
-    camera.up = turned(start.up, turn_rad * std::sin(phase));
+    camera.position_m = start.position_m + side * (sway_m * wave);
+    camera.forward = turned(start.forward, c, s);
+    camera.up = turned(start.up, c, s);
     return camera;
 }
 
@@ -97,19 +98,19 @@ Measurement run(const cs::gpu::Device& device, const RunSettings& settings) {
     timer.wait();
     const std::size_t untimed = timer.submitted();
 
+    // Each frame's start, then the end of the last.
     std::vector<Clock::time_point> starts;
-    starts.reserve(settings.frames);
+    starts.reserve(std::size_t{settings.frames} + 1);
     for (std::uint32_t i = 0; i < settings.frames; ++i) {
         starts.push_back(Clock::now());
         draw(camera_on_path(start, i, settings.frames));
     }
     timer.wait();
-    const Clock::time_point end = Clock::now();
+    starts.push_back(Clock::now());
 
     measured.frame_times_s.reserve(settings.frames);
-    for (std::size_t i = 0; i < starts.size(); ++i) {
-        measured.frame_times_s.push_back(
-            seconds((i + 1 < starts.size() ? starts[i + 1] : end) - starts[i]));
+    for (std::size_t i = 0; i + 1 < starts.size(); ++i) {
+        measured.frame_times_s.push_back(seconds(starts[i + 1] - starts[i]));
     }
     // The first frame's GPU time is the load's; the warm-up's are left out too.
     const std::vector<double>& gpu_times = timer.gpu_times_s();
@@ -117,7 +118,12 @@ Measurement run(const cs::gpu::Device& device, const RunSettings& settings) {
                                 gpu_times.end());
     measured.gpu_memory_bytes =
         std::max(measured.gpu_memory_bytes, cs::gpu::memory_in_use(device).block_bytes);
-    measured.peak_resident_bytes = peak_resident_bytes();
+    // On a cpu device (lavapipe) the device memory is the process's own: left out of the
+    // process's, so that the two budgets do not count it twice (perf-compare.py --help).
+    const std::uint64_t resident = peak_resident_bytes();
+    measured.process_memory_bytes = device.report().type == cs::gpu::DeviceType::cpu
+                                        ? resident - std::min(resident, measured.gpu_memory_bytes)
+                                        : resident;
     return measured;
 }
 

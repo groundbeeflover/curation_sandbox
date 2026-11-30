@@ -18,7 +18,7 @@ using Catch::Matchers::WithinAbs;
 using cs_bench::cpu_slug;
 using cs_bench::gpu_slug;
 using cs_bench::is_slug;
-using cs_bench::percentile;
+using cs_bench::percentiles;
 
 // ---- The machine slug names bench/baselines/<machine>/ and matches the budgets' hardware --------
 
@@ -109,25 +109,27 @@ TEST_CASE("slugs: is_slug is perf-compare.py's slug", "[bench]") {
 
 // ---- Percentiles by the nearest rank ---------------------------------------------------------
 
-TEST_CASE("percentile: percentiles are by the nearest rank", "[bench]") {
+TEST_CASE("percentiles: the 50th, 95th and 99th are by the nearest rank", "[bench]") {
     std::vector<double> values;
     for (int i = 100; i >= 1; --i) {
         values.push_back(i * 1e-3); // 1 to 100 ms, in reverse: the order given does not matter
     }
-    CHECK(percentile(values, 0.50) == 50e-3);
-    CHECK(percentile(values, 0.95) == 95e-3);
-    CHECK(percentile(values, 0.99) == 99e-3);
-    CHECK(percentile(values, 1.00) == 100e-3);
-    CHECK(percentile(values, 0.001) == 1e-3);
+    const cs_bench::Percentiles hundred = percentiles(values);
+    CHECK(hundred.p50 == 50e-3);
+    CHECK(hundred.p95 == 95e-3);
+    CHECK(hundred.p99 == 99e-3);
 
     // Ten frames: p95 and p99 are both the slowest, p50 the fifth.
-    const std::vector<double> ten{5, 1, 9, 3, 7, 2, 8, 4, 10, 6};
-    CHECK(percentile(ten, 0.50) == 5);
-    CHECK(percentile(ten, 0.95) == 10);
-    CHECK(percentile(ten, 0.99) == 10);
+    const cs_bench::Percentiles ten =
+        percentiles(std::vector<double>{5, 1, 9, 3, 7, 2, 8, 4, 10, 6});
+    CHECK(ten.p50 == 5);
+    CHECK(ten.p95 == 10);
+    CHECK(ten.p99 == 10);
 
-    CHECK(percentile(std::vector<double>{}, 0.95) == 0);
-    CHECK(percentile(std::vector<double>{4.0}, 0.5) == 4.0);
+    const cs_bench::Percentiles none = percentiles(std::vector<double>{});
+    CHECK((none.p50 == 0 && none.p95 == 0 && none.p99 == 0));
+    const cs_bench::Percentiles one = percentiles(std::vector<double>{4.0});
+    CHECK((one.p50 == 4.0 && one.p95 == 4.0 && one.p99 == 4.0));
 }
 
 // ---- The scripted path ---------------------------------------------------------------------

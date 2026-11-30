@@ -90,43 +90,37 @@ bool any_of(std::string_view word, std::initializer_list<std::string_view> list)
     return std::ranges::find(list, word) != list.end();
 }
 
+bool all_digits(std::string_view text) {
+    return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+}
+
 // "8-core", "16-core": a core count.
 bool is_core_count(std::string_view word) {
-    constexpr std::string_view suffix = "-core";
-    if (!word.ends_with(suffix) || word.size() == suffix.size())
-        return false;
-    return std::ranges::all_of(word.substr(0, word.size() - suffix.size()),
-                               [](char c) { return c >= '0' && c <= '9'; });
+    return word.ends_with("-core") && all_digits(word.substr(0, word.size() - 5));
 }
 
 // "12th", "1st", "2nd", "3rd": an Intel generation, before "gen".
 bool is_ordinal(std::string_view word) {
-    if (word.size() < 3)
-        return false;
-    const std::string_view suffix = word.substr(word.size() - 2);
-    return any_of(suffix, {"st", "nd", "rd", "th"}) &&
-           std::ranges::all_of(word.substr(0, word.size() - 2),
-                               [](char c) { return c >= '0' && c <= '9'; });
+    return word.size() >= 3 && any_of(word.substr(word.size() - 2), {"st", "nd", "rd", "th"}) &&
+           all_digits(word.substr(0, word.size() - 2));
 }
 
-// The kept words, joined: each run of other characters than a-z and 0-9 made one '-', none at
-// either end, at most max_slug_length characters; fallback if that leaves nothing.
+// The kept words, joined: each run of other characters than a-z and 0-9 (the spaces between the
+// words among them) made one '-', none at either end, at most max_slug_length characters;
+// fallback if that leaves nothing.
 std::string slug_of(const std::vector<std::string>& kept, std::string_view fallback) {
     std::string slug;
     bool gap = false;
     for (const std::string& word : kept) {
-        gap = gap || !slug.empty();
-        for (const char c : word) {
+        for (const char c : word + ' ') {
             if (!is_alnum(c)) {
                 gap = !slug.empty();
-                continue;
+            } else if (slug.size() + (gap ? 2 : 1) > max_slug_length) {
+                return slug;
+            } else {
+                slug += gap ? std::string{'-', c} : std::string{c};
+                gap = false;
             }
-            if (slug.size() + (gap ? 2 : 1) > max_slug_length)
-                return slug.empty() ? std::string(fallback) : slug;
-            if (gap)
-                slug += '-';
-            gap = false;
-            slug += c;
         }
     }
     return slug.empty() ? std::string(fallback) : slug;
@@ -218,15 +212,17 @@ std::uint64_t peak_resident_bytes() {
 #endif
 }
 
-double percentile(std::span<const double> values, double p) {
+Percentiles percentiles(std::span<const double> values) {
     if (values.empty())
-        return 0.0;
+        return {};
     std::vector<double> sorted(values.begin(), values.end());
     std::ranges::sort(sorted);
-    // The nearest rank, ceil(p n), counted from 1; clamped so that p = 0 gives the smallest.
-    const double rank = std::ceil(std::clamp(p, 0.0, 1.0) * static_cast<double>(sorted.size()));
-    const std::size_t index = rank < 1.0 ? 0 : static_cast<std::size_t>(rank) - 1;
-    return sorted[std::min(index, sorted.size() - 1)];
+    // The nearest rank, ceil(p n), counted from 1.
+    const auto at = [&](double p) {
+        const double rank = std::ceil(p * static_cast<double>(sorted.size()));
+        return sorted[static_cast<std::size_t>(std::max(rank, 1.0)) - 1];
+    };
+    return {at(0.50), at(0.95), at(0.99)};
 }
 
 } // namespace cs_bench

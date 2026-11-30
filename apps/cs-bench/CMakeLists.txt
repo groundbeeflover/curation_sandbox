@@ -17,19 +17,17 @@ if(WIN32)
     target_link_libraries(cs_bench_lib PRIVATE psapi) # GetProcessMemoryInfo
 endif()
 
-# The source revision a result names, refreshed at every build (revision.cmake).
-set(revision_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+# The source revision a result names (revision.hpp), generated at every build (revision.cmake).
+set(revision_cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/revision.cpp")
 add_custom_target(cs_bench_revision
-    COMMAND "${CMAKE_COMMAND}" -D "SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-        -D "OUTPUT=${revision_dir}/cs_bench_revision.hpp"
+    COMMAND "${CMAKE_COMMAND}" -D "SOURCE_DIR=${PROJECT_SOURCE_DIR}" -D "OUTPUT=${revision_cpp}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/revision.cmake"
-    BYPRODUCTS "${revision_dir}/cs_bench_revision.hpp"
+    BYPRODUCTS "${revision_cpp}"
     COMMENT "cs-bench: the source revision"
     VERBATIM)
 
-add_executable(cs-bench main.cpp)
+add_executable(cs-bench main.cpp "${revision_cpp}")
 add_dependencies(cs-bench cs_bench_revision)
-target_include_directories(cs-bench PRIVATE "${revision_dir}")
 target_link_libraries(cs-bench PRIVATE cs_bench_lib nlohmann_json::nlohmann_json cs_options)
 
 if(CS_BUILD_TESTS)
