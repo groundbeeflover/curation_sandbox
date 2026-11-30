@@ -4,6 +4,9 @@
 # - Linux, debug (Clang with ASan and UBSan): `ctest -L gpu`, the validation layer required
 #   (ADR 0011) and LeakSanitizer on;
 # - Linux, release (GCC): `ctest -L golden`;
+# - Linux, app (the debug preset with Qt, the ui module and the app): `ctest -L '^ui$'` on Qt's
+#   offscreen platform, then the app itself once with --screenshot, building only what they run;
+#   the screenshots are uploaded (M1-31);
 # - Windows, debug (MSVC): `ctest -L engine` and `ctest -L gpu`, the validation layer required,
 #   building only what they run.
 #
@@ -14,7 +17,8 @@
 #
 # The builds mirror ci.yml's jobs of the same compiler and preset, and the Linux jobs restore
 # ci.yml's vcpkg packages and compiler output without saving any: ci.yml's runs on main keep them
-# warm, so these jobs build almost nothing.
+# warm, so these jobs build almost nothing. ci.yml does not build the app, so the app job keeps
+# its compiler output in an entry of its own.
 name: GPU
 
 on:
@@ -43,6 +47,8 @@ env:
   # The GPU tests, cs-render's GPU checks and golden tests fail instead of skipping when there is
   # no Vulkan device, and in a debug build when the validation layer does not load.
   CS_REQUIRE_GPU: "1"
+  # The pin of docs/dependencies.md and cmake/CsQt.cmake: change the three together.
+  QT_VERSION: "6.10.3"
 
 jobs:
   linux:
@@ -52,12 +58,23 @@ jobs:
         include:
           - { preset: debug, compiler: clang, cxx: clang++, label: gpu }
           - { preset: release, compiler: gcc, cxx: g++, label: golden }
+          # The app enables C for the Wayland protocol code it generates, so the C compiler is
+          # set as well: left to the default, it would be GCC, given Clang's flags and sanitizer
+          # runtime. Only what the steps below run is built; ci.yml builds the rest in debug.
+          - preset: app
+            compiler: clang
+            cxx: clang++
+            label: "^ui$"
+            configure: -DCMAKE_C_COMPILER=clang
+            targets: --target cs_ui_tests curation cs-render
     name: lavapipe (Linux, ${{ matrix.compiler }}, ${{ matrix.preset }}, -L ${{ matrix.label }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       VK_DRIVER_FILES: /home/runner/mesa/share/vulkan/icd.d/lvp_icd.x86_64.json
       VK_LAYER_PATH: /home/runner/vulkan-layers/share/vulkan/explicit_layer.d
+      # The app's UI tests and its screenshot run headless; the other entries do not use Qt.
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -130,6 +147,24 @@ jobs:
             grep -q "$name" vulkaninfo.txt || { echo "::error::lavapipe or the layers lack $name"; exit 1; }
           done
 
+      # The app job only: Qt at the pin, through aqtinstall, cached; its Linux build includes the
+      # Wayland client, which walking's pointer lock needs (ADR 0011, point 6). The action also
+      # installs the system libraries Qt needs from apt and puts Qt's bin/ on PATH, where CMake
+      # finds it. Qt's Wayland client package needs libwayland-dev, and cmake/CsQt.cmake the
+      # protocols' XML from wayland-protocols: without them, configuring the app stops.
+      - name: Qt
+        if: matrix.preset == 'app'
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: linux_gcc_64
+          cache: true
+      - name: Wayland headers and protocols
+        if: matrix.preset == 'app'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libwayland-dev wayland-protocols
+
       # As ci.yml's vcpkg step: the runner's vcpkg moved to the manifest's builtin-baseline, and
       # vcpkg's binary cache in a directory restored from ci.yml's entry (never saved here).
       - name: vcpkg
@@ -151,7 +186,11 @@ jobs:
           key: vcpkg-x64-linux-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'triplets/x64-linux.cmake') }}
           restore-keys: vcpkg-x64-linux-
 
-      # ci.yml's entry for the same compiler and preset, whose commands this build repeats.
+      # ci.yml's entry for the same compiler and preset, whose commands this build repeats. The
+      # app job keeps an entry of its own, saved by runs on main only, as ci.yml's are kept warm
+      # (pull requests' entries would only fill the cache quota that the vcpkg packages need):
+      # its commands name build/app (vcpkg's include path, and the directory ccache hashes into
+      # debug objects), so ci.yml's build/debug output never matches them.
       - name: Compiler cache
         continue-on-error: true
         timeout-minutes: 5
@@ -159,7 +198,7 @@ jobs:
         with:
           key: ubuntu-24.04-${{ matrix.compiler }}-${{ matrix.preset }}
           max-size: 1G
-          save: false
+          save: ${{ matrix.preset == 'app' && github.ref == 'refs/heads/main' }}
 
       - name: Configure
         run: |
@@ -167,12 +206,12 @@ jobs:
           if command -v ccache >/dev/null; then launcher="-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"; fi
           cmake --preset ${{ matrix.preset }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
             -DVCPKG_TARGET_TRIPLET=x64-linux -DVCPKG_INSTALL_OPTIONS=--clean-after-build \
-            -DCS_WARNINGS_AS_ERRORS=ON $launcher
+            -DCS_WARNINGS_AS_ERRORS=ON $launcher ${{ matrix.configure }}
       - name: Build
         id: build
-        run: cmake --build --preset ${{ matrix.preset }}
+        run: cmake --build --preset ${{ matrix.preset }} ${{ matrix.targets }}
 
-      # The device the tests render on, as a bug report gives it; in the debug job, with
+      # The device the tests render on, as a bug report gives it; in the debug and app jobs, with
       # "validation: on". LeakSanitizer is told what the debug test preset tells it.
       - name: Device report
         env:
@@ -183,7 +222,7 @@ jobs:
       # lavapipe uses every core, so tests run one at a time. Mesa's shader cache stays on: it is
       # empty at the start of the job and saves about a second per test process after the first.
       - name: Tests (-L ${{ matrix.label }})
-        run: ctest --preset ${{ matrix.preset }} -L ${{ matrix.label }} --timeout 120
+        run: ctest --preset ${{ matrix.preset }} -L '${{ matrix.label }}' --timeout 120
       - name: Upload golden-out
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -191,6 +230,42 @@ jobs:
           name: golden-out-linux-${{ matrix.preset }}
           path: build/*/golden-out/
           if-no-files-found: ignore
+
+      # The app itself, as a curator starts it, on the skeleton project: it saves its window once
+      # the viewport has drawn and prints its status, which must say the validation layer was on
+      # and reported nothing. It also saves, the same way, 10 s after it starts if no frame came,
+      # so a run that ends sooner is one whose viewport drew. ctest's presets give LeakSanitizer
+      # the project's suppressions and keep the Vulkan driver loaded (tools/sanitizers/lsan.supp
+      # says why); a run outside ctest sets both itself, or LeakSanitizer fails it on the
+      # unloaded driver's memory. stdbuf line-buffers what the app prints, which a failure in
+      # LeakSanitizer at exit would otherwise drop unflushed.
+      - name: The app (--screenshot)
+        if: ${{ matrix.preset == 'app' && !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/sanitizers/lsan.supp
+          VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING: "1"
+        run: |
+          mkdir -p build/app/ui-out
+          start_ms=$(date +%s%3N)
+          printed=$(stdbuf -oL ./build/app/apps/curation/curation tests/scenes/skeleton \
+            --screenshot build/app/ui-out/curation-skeleton.png) || { rc=$?; echo "$printed"; exit $rc; }
+          took_ms=$(( $(date +%s%3N) - start_ms ))
+          echo "$printed (after $took_ms ms)"
+          case "$printed" in
+            *"(validation: 0,"*) ;;
+            *) echo "::error::the app's validation layer was off or reported messages"; exit 1 ;;
+          esac
+          if [ "$took_ms" -ge 10000 ]; then
+            echo "::error::the app's viewport drew no frame within 10 s; the screenshot is what it showed"
+            exit 1
+          fi
+      # The screenshots of the UI tests and of the app: build/app/ui-out/*.png.
+      - name: Upload the screenshots
+        if: ${{ matrix.preset == 'app' && !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-out-linux
+          path: build/app/ui-out/*.png
 
   windows:
     name: lavapipe (Windows, msvc, debug, -L engine, -L gpu)
