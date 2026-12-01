@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "scene": "empty-room",
+  "tier": "standard",
+  "size": [
+    1920,
+    1080
+  ],
+  "frames": 600,
+  "machine": "radeon-780m",
+  "cpu": "ryzen-7-8840u",
+  "device": {
+    "name": "AMD Radeon 780M Graphics (RADV PHOENIX)",
+    "type": "integrated",
+    "driver": "Mesa 26.3.1-arch1.3",
+    "api_version": "1.4.363"
+  },
+  "git_revision": "973789c",
+  "metrics": {
+    "frame_time_p50_s": 0.00086158,
+    "frame_time_p95_s": 0.000915974,
+    "frame_time_p99_s": 0.00098815,
+    "gpu_time_p50_s": 0.0008437631604537965,
+    "gpu_time_p95_s": 0.0008677687714118958,
+    "gpu_time_p99_s": 0.0008898908035469056,
+    "gpu_memory_bytes": 201326592,
+    "process_memory_bytes": 37691392,
+    "load_time_s": 0.018925344
+  }
+}
