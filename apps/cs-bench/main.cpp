@@ -55,9 +55,9 @@ constexpr std::string_view usage =
     "       cs-bench --device-report\n"
     "\n"
     "Opens the scene, draws its first frame and a short warm-up, then --frames frames along a\n"
-    "scripted camera path, offscreen, and writes the result scripts/perf-compare.py reads: frame "
-    "and GPU time\n"
-    "percentiles, GPU and process memory, the load time, the device and the source revision.\n"
+    "scripted camera path, offscreen, and writes the result scripts/perf-compare.py reads:\n"
+    "frame and GPU time percentiles, GPU and process memory, the load time, the device and the\n"
+    "source revision.\n"
     "The scene's name is its folder's, a lower-case slug such as empty-room. Only the Standard\n"
     "tier exists yet. --device-report prints the Vulkan device and the machine's and CPU's\n"
     "slugs, which name baselines (CS_GPU_DEVICE chooses a device). Measure in a release build.\n";
@@ -102,6 +102,10 @@ Arguments parse_arguments(int argc, char* argv[]) {
         }
         if (arg == "--device-report") {
             throw UsageError("--device-report takes nothing else: cs-bench --device-report");
+        }
+        // A single dash is a mistyped option, never a scene folder, whose name is a slug.
+        if (arg.starts_with('-') && !arg.starts_with("--")) {
+            throw UsageError("unknown option " + std::string(arg));
         }
         if (!arg.starts_with("--")) {
             if (arg.empty()) {

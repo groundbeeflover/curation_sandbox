@@ -87,7 +87,9 @@ set(device_type "(discrete|integrated|virtual|cpu|other)")
 
 if(CHECK STREQUAL "usage")
     set(out "${WORK_DIR}/never.json")
+    file(REMOVE "${out}") # left by an earlier, broken build, it would fail every later run
     foreach(case
+            "a single-dash option|${SCENE};-o;${out}"
             "no --out|${SCENE}"
             "no scene folder|--out;${out}"
             "two scene folders|${SCENE};${SCENE};--out;${out}"

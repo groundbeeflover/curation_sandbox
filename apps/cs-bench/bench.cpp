@@ -94,10 +94,11 @@ Measurement run(const cs::gpu::Device& device, const RunSettings& settings) {
     timer.wait();
     measured.load_time_s = seconds(Clock::now() - open);
 
+    // No wait() after the warm-up: its frames are still in flight when the timed ones start, so
+    // that the first timed frames wait for a frame slot as every later one does.
     for (std::uint32_t i = 0; i < warm_up_frames; ++i) {
         draw(start);
     }
-    timer.wait();
     const std::size_t untimed = timer.submitted();
 
     // Each frame's start, then when the last one's submit() returned, where the next would start:
