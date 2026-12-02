@@ -349,12 +349,12 @@ jobs:
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
             -DCS_WARNINGS_AS_ERRORS=ON $launcher
       # Only what `-L engine` and `-L gpu` run: the engine's and the gpu module's tests, the
-      # integration tests and cs-render (its checks and the Standard tier's golden tests). CTest
-      # lists Catch2's tests by running their executables, so the others, which ci.yml builds and
-      # runs in release, are simply absent.
+      # integration tests, cs-render (its checks and the Standard tier's golden tests) and cs-bench
+      # (its device report and 10-frame run). CTest lists Catch2's tests by running their
+      # executables, so the others, which ci.yml builds and runs in release, are simply absent.
       - name: Build
         id: build
-        run: cmake --build --preset debug --target cs_gpu_tests cs_engine_tests cs_integration_tests cs-render
+        run: cmake --build --preset debug --target cs_gpu_tests cs_engine_tests cs_integration_tests cs-render cs-bench
 
       - name: Device report
         run: ./build/debug/apps/cs-render/cs-render.exe --device-report

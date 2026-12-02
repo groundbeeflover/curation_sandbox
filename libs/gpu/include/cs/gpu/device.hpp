@@ -13,6 +13,7 @@
 
 #include <vk_mem_alloc.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -54,16 +55,24 @@ struct DeviceOptions {
     std::vector<std::string> optional_instance_extensions;
 };
 
+// VkPhysicalDeviceProperties::deviceType. A cpu device (lavapipe) keeps its device memory in the
+// process's own.
+enum class DeviceType { other, integrated, discrete, virtual_gpu, cpu };
+
+// "other", "integrated", "discrete", "virtual" or "cpu": Vulkan's names, without its suffixes.
+[[nodiscard]] std::string_view to_string(DeviceType type);
+
 // What was chosen, for logs and CI: printed by to_string() as one line per field.
 struct DeviceReport {
     std::string name;              // VkPhysicalDeviceProperties::deviceName, "llvmpipe (LLVM ...)"
     std::string driver;            // VkPhysicalDeviceVulkan12Properties::driverName, "llvmpipe"
     std::string driver_info;       // driverInfo, "Mesa 26.2.6 (LLVM ...)"
     std::uint32_t api_version = 0; // the device's VK_MAKE_API_VERSION
-    bool ray_query = false;        // VK_KHR_ray_query is available (not enabled by this device)
-    bool validation = false;       // the Khronos validation layer is active on the instance
+    DeviceType type = DeviceType::other;
+    bool ray_query = false;  // VK_KHR_ray_query is available (not enabled by this device)
+    bool validation = false; // the Khronos validation layer is active on the instance
 
-    // "device: ...\ndriver: ...\nVulkan: 1.4.335\nray query: yes\nvalidation: on"
+    // "device: ...\ndriver: ...\nVulkan: 1.4.335\ntype: cpu\nray query: yes\nvalidation: on"
     [[nodiscard]] std::string to_string() const;
 };
 
@@ -98,8 +107,9 @@ ValidationHandler set_validation_handler(ValidationHandler handler);
 // Whether the environment variable CS_REQUIRE_GPU is set, and neither empty nor "0". CI and /ship
 // set it: then no Vulkan device, or in a debug build no validation layer, is a failure rather than
 // something to skip or do without (ADR 0010, ADR 0011). The GPU tests, the integration tests,
-// cs-render and the app all ask here rather than read it themselves; only cs-render's CTest
-// checks (apps/cs-render/checks.cmake), a CMake script, read it the same way on their own.
+// cs-render, cs-bench and the app all ask here rather than read it themselves; only the CTest
+// checks of cs-render and cs-bench (apps/*/checks.cmake), CMake scripts, read it the same way on
+// their own.
 [[nodiscard]] bool gpu_required();
 
 // No Vulkan loader, no driver, or no device with Vulkan 1.3 and the features below (or none
@@ -113,6 +123,17 @@ class NoDeviceError : public std::runtime_error {
 class ValidationUnavailableError : public std::runtime_error {
   public:
     using std::runtime_error::runtime_error;
+};
+
+// Everything allocated through a device's VMA allocator, from vmaCalculateStatistics: every
+// scene, target and buffer alive on it.
+struct MemoryInUse {
+    std::uint64_t allocations = 0;      // VMA allocations alive
+    std::uint64_t allocation_bytes = 0; // their sizes
+    std::uint64_t block_bytes = 0;      // the device memory VMA holds for them, free space included
+    // The most block_bytes has been since the device was made, counted at every allocation of
+    // device memory: memory already freed again, such as a scene's staging buffers, included.
+    std::uint64_t peak_block_bytes = 0;
 };
 
 // Vulkan 1.3 with dynamic rendering, synchronization2, buffer device address and shader draw
@@ -160,18 +181,19 @@ class Device {
     std::uint32_t queue_family_ = 0;
     VmaAllocator allocator_ = VK_NULL_HANDLE;
     DeviceReport report_;
+    // The device memory VMA holds and the most it has held, kept by its allocation callbacks,
+    // which may run on any thread.
+    std::atomic<std::uint64_t> memory_bytes_{0};
+    std::atomic<std::uint64_t> peak_memory_bytes_{0};
     std::vector<std::string> extensions_;
     std::vector<std::string> instance_extensions_;
 
+    static void VKAPI_PTR on_allocate(VmaAllocator, std::uint32_t, VkDeviceMemory,
+                                      VkDeviceSize size, void* device);
+    static void VKAPI_PTR on_free(VmaAllocator, std::uint32_t, VkDeviceMemory, VkDeviceSize size,
+                                  void* device);
     void destroy() noexcept;
-};
-
-// Everything allocated through a device's VMA allocator, from vmaCalculateStatistics: every
-// scene, target and buffer alive on it.
-struct MemoryInUse {
-    std::uint64_t allocations = 0;      // VMA allocations alive
-    std::uint64_t allocation_bytes = 0; // their sizes
-    std::uint64_t block_bytes = 0;      // the device memory VMA holds for them, free space included
+    friend MemoryInUse memory_in_use(const Device& device);
 };
 
 [[nodiscard]] MemoryInUse memory_in_use(const Device& device);
