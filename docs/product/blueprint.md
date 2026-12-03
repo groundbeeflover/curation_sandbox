@@ -163,7 +163,7 @@ spotlights).
 | Frame time, 95th percentile over a scripted 20 s walk, `gallery-50` at 1080p | ≤ 16.7 ms on the 780M; ≤ 33 ms on Iris Xe | ≤ 16.7 ms on the RTX 2060 |
 | Frame time, `empty-room` at 1080p | ≤ 8 ms on the 780M | ≤ 8 ms on the RTX 2060 |
 | GPU memory, `gallery-50` | ≤ 1.5 GB | ≤ 3 GB |
-| Peak process memory, `gallery-50` | ≤ 2 GB | ≤ 2.5 GB |
+| Process memory other than GPU memory, `gallery-50` (where GPU memory is system memory, as on the 780M, Iris Xe and lavapipe, the two rows add up: 3.5 GB in the Standard tier) | ≤ 2 GB | ≤ 2.5 GB |
 | Open `gallery-50` to first frame (textures cached) | ≤ 3 s | ≤ 3 s |
 | Start the app to first frame (shader cache warm) | ≤ 2 s | ≤ 2 s |
 | Indirect light after an edit (Ryzen 7 8840U) | preview ≤ 2 s, full ≤ 30 s, no frame over budget meanwhile | dynamic |

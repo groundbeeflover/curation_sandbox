@@ -135,37 +135,37 @@ description = "Start before other ready tasks: /dispatch takes these first"
 [[milestones]]
 id = "M1"
 title = "M1 Walking skeleton"
-due_on = "2026-12-04"
+due_on = "2026-12-11"
 description = "The app opens, a room is built, one painting hangs at its true size under one spotlight in candela, you walk around it and read its lux; every layer exists thinly and is tested. Exit criteria: docs/roadmap.md#m1-walking-skeleton"
 
 [[milestones]]
 id = "M2"
 title = "M2 Build and hang"
-due_on = "2027-01-15"
+due_on = "2027-01-29"
 description = "Journey J1 without the catalogue: walls and openings, six frame styles, imports and checklists, hanging with snapping, save, undo and recovery, a 50-work gallery within memory budget. Exit criteria: docs/roadmap.md#m2-build-and-hang"
 
 [[milestones]]
 id = "M3"
 title = "M3 Light it right"
-due_on = "2027-03-12"
+due_on = "2027-03-26"
 description = "Journey J2: real fixtures from IES files, painting materials and glazing, bounced light, conservation classes and exposure, path-traced stills. Exit criteria: docs/roadmap.md#m3-light-it-right"
 
 [[milestones]]
 id = "M4"
 title = "M4 Curator alpha"
-due_on = "2027-04-16"
+due_on = "2027-04-30"
 description = "Journeys J1 to J4 on curators' own machines: the catalogue, installation documents, portable builds. Tagged v0.1.0. Exit criteria: docs/roadmap.md#m4-curator-alpha"
 
 [[milestones]]
 id = "M5"
 title = "M5 Ray-traced tier"
-due_on = "2027-05-28"
+due_on = "2027-06-11"
 description = "The Ray-traced tier and the GPU path tracer on RTX and RDNA2+ GPUs. Exit criteria: docs/roadmap.md#m5-ray-traced-tier"
 
 [[milestones]]
 id = "M6"
 title = "M6 Release 1.0"
-due_on = "2027-07-23"
+due_on = "2027-08-06"
 description = "Floor-plan underlay, plinths and benches, daylight, walkthroughs, a 300-work catalogue, labels, signed installers. Tagged v1.0.0. Exit criteria: docs/roadmap.md#m6-release-10"
 
 # ---------------------------------------------------------------------------------------------
@@ -1607,7 +1607,7 @@ context = [
 ]
 acceptance = [
   "Overlay triplets in triplets/, named in vcpkg-configuration.json, build embree and shader-slang with VCPKG_BUILD_TYPE release on Linux and Windows; every other port is built as before",
-  "On Linux the debug preset (ASan and UBSan) and the release preset build and pass every test, the debug build linking the release Embree; on Windows the release preset does. The pull request says whether a Windows debug build still links",
+  "On Linux the debug preset (ASan and UBSan) and the release preset build and pass every test, the debug build linking the release Embree; on Windows the release, debug and app presets build and link, since gpu.yml's Windows job and M1-51 build the debug and app presets; if a Windows debug build cannot link the release-only ports, the task stops and says so on the issue",
   "The pull request gives Embree's cold build time before and after on this machine, with an empty binary cache",
   "docs/dependencies.md says which ports are release-only and why",
 ]
@@ -2240,8 +2240,8 @@ area = "world"
 type = "feature"
 size = "S"
 owner = "agent"
-blocked_by = ["M2-05", "M2-06", "M2-07", "M1-13", "M2-31"]
-touches = ["libs/world/src/compile.cpp", "libs/world/src/exhibits.cpp", "libs/world/tests/test_exhibits.cpp"]
+blocked_by = ["M2-05", "M2-06", "M2-07", "M1-13", "M2-31", "M1-31", "M1-42"]
+touches = ["libs/world/src/compile.cpp", "libs/world/src/exhibits.cpp", "libs/world/tests/test_exhibits.cpp", "libs/world/include/cs/world/world.hpp", "libs/engine/src/scene.cpp", "tests/integration/test_skeleton_work_lux.cpp"]
 goal = "Exhibits appear in the render world with the frame style, mat and glazing their Framing component names, so every renderer shows them."
 context = [
   "libs/world compile (M1-13); libs/geom frames and mats (M2-05, M2-07); libs/doc library (M2-06)",
@@ -2249,6 +2249,7 @@ context = [
 acceptance = [
   "An exhibit compiles to its painting, frame from its style's profile, and when the style has them a mat and a glazing pane flagged as glazing",
   "Compiling the skeleton (a work 0.73 m wide and 0.92 m high) once per style: the four moulding styles show a 0.72 x 0.91 m sight opening (5 mm rebate), the floater a 0.75 x 0.94 m opening (a 1 cm gap all round), and the works-on-paper style a 0.722 x 0.912 m mat window (4 mm overlap), each within 1 mm; an exhibit compiles to 2 to 4 instances",
+  "World marks a glazing pane as Part::glazing. Until M3 brings its transmittance, engine::Scene leaves glazing out of occlusion, so a glazed work reads as unglazed: too high by 3% (anti-reflective glass) to about 25% (float glass at 63 degrees), the safe side for dimming to a limit, where 0 lx would drive the light to full (physics reviewer, review of 1 December 2026). [accuracy] The skeleton with glazing 'float' gives direct lux bit-identical to 'none' at all 25 grid points",
   "`ctest --preset debug -L world` passes",
 ]
 out_of_scope = ["Glazing's appearance (M3)", "Incremental updates (M2-24)"]
@@ -2295,7 +2296,7 @@ type = "feature"
 size = "S"
 owner = "agent"
 blocked_by = ["M1-01"]
-touches = ["libs/editor/include/cs/editor/parse_text.hpp", "libs/editor/src/parse_text.cpp", "libs/editor/tests/test_parse_text.cpp", "libs/editor/tests/data/museum_strings.toml", "data/presets/"]
+touches = ["libs/editor/include/cs/editor/parse_text.hpp", "libs/editor/src/parse_text.cpp", "libs/editor/tests/test_parse_text.cpp", "libs/editor/tests/data/museum_strings.toml", "data/presets/", "libs/editor/fuzz/parse_text.cpp"]
 goal = "Turn the dimension and medium lines curators paste from collection records into a true size and a material preset, so that imports are prefilled."
 context = [
   "docs/adr/0004-catalogue.md, known traps in museum data (framed and unframed sizes, inches first, sheet and image sizes)",
@@ -2306,6 +2307,7 @@ acceptance = [
   "parse_medium maps at least 30 committed medium lines to preset ids (oil on canvas, tempera on panel, watercolour, gouache, pastel, ink, graphite, etching and so on); unknown text gives 'unknown' with low confidence",
   "data/presets/<id>.json holds the twelve presets of ADR 0003 with their default finish, glazing and sensitivity class (material parameters are added in M3); parse_medium returns these ids",
   "Preset 11 of ADR 0003 has the id print-on-paper, which tests/scenes/skeleton/project.json (M1-32, #120) already uses",
+  "libs/editor/fuzz/parse_text.cpp fuzzes the parsers with pasted text, which is input from outside; it runs 60 s without findings (`./build/fuzz/libs/editor/cs_editor_fuzz_parse_text -max_total_time=60`)",
   "`ctest --preset debug -L editor` passes",
 ]
 out_of_scope = ["The import dialog (M2-11)", "Checklists (M2-12)"]
@@ -2353,7 +2355,7 @@ type = "feature"
 size = "S"
 owner = "agent"
 blocked_by = ["M1-01"]
-touches = ["libs/editor/include/cs/editor/csv.hpp", "libs/editor/src/csv.cpp", "libs/editor/tests/test_csv.cpp", "libs/editor/fuzz/fuzz_csv.cpp"]
+touches = ["libs/editor/include/cs/editor/csv.hpp", "libs/editor/src/csv.cpp", "libs/editor/tests/test_csv.cpp", "libs/editor/fuzz/csv.cpp"]
 goal = "Read the CSV files collection systems export, robustly and safely, as the first half of checklist import."
 context = [
   "RFC 4180: https://www.rfc-editor.org/rfc/rfc4180",
@@ -2367,7 +2369,7 @@ acceptance = [
 out_of_scope = ["Mapping columns to works (M2-33)"]
 verification = [
   "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L editor",
-  "cmake --preset fuzz && cmake --build --preset fuzz && ./build/fuzz/libs/editor/fuzz_csv -max_total_time=60",
+  "cmake --preset fuzz && cmake --build --preset fuzz && ./build/fuzz/libs/editor/cs_editor_fuzz_csv -max_total_time=60",
   "python3 scripts/format.py --check",
 ]
 
@@ -2616,13 +2618,13 @@ acceptance = [
   "The temporary file is created new, never through an existing file or link (a test plants a link there); flushing means fsync of the file before the rename (FlushFileBuffers, and MoveFileExW with MOVEFILE_WRITE_THROUGH, on Windows) and, on Linux, fsync of the folder after it",
   "Entries with absolute paths or '..', more than 10,000 entries, or more than 4 GB uncompressed are refused with a message",
   "A libFuzzer target runs 60 s without findings; `ctest --preset debug -L doc` passes; /security-review run and answered in the PR",
-  "A second libFuzzer target, libs/doc/fuzz/fuzz_project_json.cpp, passes its input to parse_project_json and catches only ProjectError; it runs 60 s without findings",
+  "A second libFuzzer target, libs/doc/fuzz/project_json.cpp, passes its input to parse_project_json and catches only ProjectError; it runs 60 s without findings",
 ]
 out_of_scope = ["Migrations (M2-22)", "The journal (M2-23)", "Menus (M2-25)"]
 verification = [
   "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L doc",
-  "cmake --preset fuzz && cmake --build --preset fuzz && ./build/fuzz/libs/doc/fuzz_container -max_total_time=60",
-  "./build/fuzz/libs/doc/fuzz_project_json -max_total_time=60",
+  "cmake --preset fuzz && cmake --build --preset fuzz && ./build/fuzz/libs/doc/cs_doc_fuzz_container -max_total_time=60",
+  "./build/fuzz/libs/doc/cs_doc_fuzz_project_json -max_total_time=60",
   "python3 scripts/format.py --check",
 ]
 
@@ -2663,7 +2665,7 @@ type = "feature"
 size = "M"
 owner = "agent"
 blocked_by = ["M1-09", "M2-21"]
-touches = ["libs/doc/include/cs/doc/journal.hpp", "libs/doc/src/journal.cpp", "libs/doc/tests/test_journal.cpp"]
+touches = ["libs/doc/include/cs/doc/journal.hpp", "libs/doc/src/journal.cpp", "libs/doc/tests/test_journal.cpp", "libs/doc/fuzz/journal.cpp"]
 goal = "No lost work: every committed change is journalled, and after a crash the project comes back exactly as it was at the last complete change."
 context = [
   "docs/adr/0007-project-files-undo-exports.md, Autosave and recovery",
@@ -2672,6 +2674,7 @@ acceptance = [
   "While a project is open there is a lock file and a journal (one JSON line per committed transaction) in the app data folder, with a full snapshot every 5 minutes or 200 transactions",
   "recover(lock) replays the snapshot and journal: after 500 random transactions and a simulated crash at random points (including a torn last line), the recovered document serialises identical to the state after the last complete line",
   "Autosave never writes to the user's file; a clean save or close removes the journal",
+  "libs/doc/fuzz/journal.cpp fuzzes reading a journal, which after a crash may be cut anywhere; it runs 60 s without findings (`./build/fuzz/libs/doc/cs_doc_fuzz_journal -max_total_time=60`)",
   "`ctest --preset debug -L doc` passes",
 ]
 out_of_scope = ["The recovery dialog (M2-25)"]
@@ -2744,7 +2747,7 @@ type = "feature"
 size = "M"
 owner = "agent"
 blocked_by = ["M1-22", "M1-29", "M1-34"]
-touches = ["libs/gpu/include/cs/gpu/shadows.hpp", "libs/gpu/src/shadows.cpp", "libs/gpu/shaders/shadow.slang", "libs/gpu/shaders/standard.slang", "libs/gpu/src/standard_tier.cpp", "libs/gpu/tests/test_shadows.cpp", "tests/golden/skeleton-standard/", "tests/integration/test_shadows_vs_engine.cpp"]
+touches = ["libs/gpu/include/cs/gpu/shadows.hpp", "libs/gpu/src/shadows.cpp", "libs/gpu/shaders/shadow.slang", "libs/gpu/shaders/standard.slang", "libs/gpu/src/standard_tier.cpp", "libs/gpu/tests/test_shadows.cpp", "tests/golden/skeleton-standard/", "tests/integration/test_shadows_vs_engine.cpp", "docs/adr/0002-rendering-tiers.md"]
 goal = "Frames cast shadows on the works they hold, as they do under a real spotlight, in the Standard tier, without re-rendering shadows while nothing moves."
 context = [
   "docs/adr/0002-rendering-tiers.md: soft shadow maps cached while lights are still; tolerances",
@@ -2753,7 +2756,8 @@ context = [
 acceptance = [
   "Against the engine's direct-only render of the skeleton (`cs-render --direct-only`), the Standard tier's mean FLIP is at most 0.05, the target of M1's exit criterion 7. M1-29 measured 0.072 without shadows, 0.035 of it the frame's shadow; the PR states the new value",
   "One shadow map per spotlight in an atlas, with percentage-closer filtering; a light's map re-renders only when the light or geometry in its frustum changes (counted in a test)",
-  "[gpu][accuracy] An integration test: on the skeleton, the illuminance output over a 5 x 5 grid on the work is within 5% of the engine's direct lux, excluding cells within 1 cm of the frame's shadow edge",
+  "[gpu][accuracy] An integration test, on lavapipe in CI and RADV locally: on the skeleton, the illuminance output over a 5 x 5 grid on the work is within 2% of the engine's direct lux in every cell (ADR 0002's direct-light tolerance; both are deterministic sums over point lights), excluding cells within the shadow filter's footprint of the frame's shadow edge (shadow-map texel size times kernel radius over the cosine of incidence), a rule the pull request adds to ADR 0002; the same test asserts the mean FLIP of the first criterion. The illuminance output stays a test instrument: the lux users see is the engine's",
+  "Glazing (Part::glazing, M2-08) casts no shadow until M3, as in the engine",
   "tests/golden/skeleton-standard/ references are updated with the reason in the PR; validation clean",
   "`ctest --preset debug -L gpu` passes",
 ]
@@ -2773,8 +2777,8 @@ area = "gpu"
 type = "feature"
 size = "M"
 owner = "agent"
-blocked_by = ["M1-21", "M2-26", "M1-43", "M1-48"]
-touches = ["libs/gpu/include/cs/gpu/residency.hpp", "libs/gpu/src/residency.cpp", "libs/gpu/src/scene.cpp", "libs/gpu/tests/test_residency.cpp", "libs/gpu/shaders/standard.slang"]
+blocked_by = ["M1-21", "M2-26", "M1-43", "M1-48", "M2-56", "M2-61", "M1-50"]
+touches = ["libs/gpu/include/cs/gpu/residency.hpp", "libs/gpu/src/residency.cpp", "libs/gpu/src/scene.cpp", "libs/gpu/tests/test_residency.cpp", "libs/gpu/shaders/standard.slang", "libs/gpu/include/cs/gpu/scene.hpp", "libs/ui/src/viewport/gpu_context.hpp"]
 goal = "Many large works in a small amount of video memory: each work keeps the detail its size on screen needs, within the tier's texture budget, without hitches."
 context = [
   "docs/adr/0004-catalogue.md, Residency; docs/adr/0002-rendering-tiers.md, GPU memory budgets",
@@ -2784,6 +2788,8 @@ acceptance = [
   "Each work's texture is resident at the mip level its projected size needs (one texel per pixel), within the tier's texture budget (Standard: 768 MB by default); requests are ordered by screen coverage",
   "Uploads are capped at 32 MB per frame (configurable), so no single frame stalls on a large texture",
   "[gpu] 50 works with 4096^2 textures and a 256 MB budget: resident texture memory stays at most 256 MB; the work nearest the camera gets mip 0; an evicted work falls back to a smaller mip, never to a missing texture",
+  "Decoding moves to a loader thread that fills M2-61's staging ring and never touches a queue or a command pool; one thread submits, waits and presents, so the queue needs no lock (review of 1 December 2026, F-gpu-001); the viewport's validation-message counter becomes std::atomic (gpu_context.hpp:76, F-ui-022)",
+  "In the 50-work test, peak staging memory stays at most the per-frame cap times the frames in flight, and no decoded float image outlives its upload",
   "`ctest --preset debug -L gpu` passes; validation clean",
 ]
 out_of_scope = ["KTX2 and BC7 (M4)", "Tiled virtual texturing (1.0)"]
@@ -2882,7 +2888,7 @@ area = "world"
 type = "feature"
 size = "M"
 owner = "agent"
-blocked_by = ["M2-01", "M2-06", "M1-13"]
+blocked_by = ["M2-01", "M2-06", "M1-13", "M2-52"]
 touches = ["libs/world/src/compile.cpp", "libs/world/src/walls.cpp", "libs/world/tests/test_walls_world.cpp"]
 goal = "Free walls with their doorways and painted faces, and works without an image, appear in the render world, so every renderer, the walk camera and the lux meter see the room the curator drew."
 context = [
@@ -2925,7 +2931,7 @@ acceptance = [
 out_of_scope = ["The import dialog (M2-11)"]
 verification = [
   "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L assets",
-  "cmake --preset fuzz && cmake --build --preset fuzz && for f in build/fuzz/libs/assets/fuzz_*; do $f -max_total_time=60; done",
+  "cmake --preset fuzz && cmake --build --preset fuzz && for f in build/fuzz/libs/assets/cs_assets_fuzz_*; do $f -max_total_time=60; done",
   "python3 scripts/format.py --check",
 ]
 
@@ -3054,6 +3060,7 @@ context = [
 acceptance = [
   "The app runs the lux service in the background; the checklist gains mean, minimum and maximum lux columns, and the lux panel uses the service instead of computing itself",
   "[ui] An offscreen test moves the skeleton's light and sees the work's mean lux change within 1 s, equal to cs-render's report within 1%",
+  "A glazed work's lux carries the note 'glazing not counted' until M3 counts it (M2-08)",
   "docs/product/screens/m2-gallery-50.png shows gallery-50 with the lux columns filled (the E2.6 demo)",
 ]
 out_of_scope = ["Conservation classes and warnings (M3)"]
@@ -3154,7 +3161,7 @@ acceptance = [
 out_of_scope = ["HD tiles and virtual texturing (1.0)", "KTX2 encoding (M4)", "Keeping the original file in the project (M2-21)", "The import dialog (M2-11)"]
 verification = [
   "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L assets",
-  "cmake --preset fuzz && cmake --build --preset fuzz && for f in build/fuzz/libs/assets/fuzz_*; do $f -max_total_time=60; done",
+  "cmake --preset fuzz && cmake --build --preset fuzz && for f in build/fuzz/libs/assets/cs_assets_fuzz_*; do $f -max_total_time=60; done",
   "python3 scripts/format.py --check",
 ]
 
@@ -3182,7 +3189,7 @@ acceptance = [
   "Property test with a fixed seed: 1000 random transactions on the skeleton, some with out-of-range or non-finite values; after each commit the document saves with save_project_folder and loads back byte-identical, and the refusals are counted",
   "`ctest --preset debug -L doc` passes",
 ]
-out_of_scope = ["Checking only the edited entities (with M2-24's incremental updates)", "A bound on the undo stack (M2-25)", "Validating typed input in the tools (M1-25)"]
+out_of_scope = ["Checking only the edited entities (with M2-24's incremental updates)", "A bound on the undo stack (there is none: undo is unlimited, ADR 0007)", "Validating typed input in the tools (M1-25)"]
 verification = [
   "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L doc",
   "python3 scripts/format.py --check",
@@ -3196,7 +3203,7 @@ area = "doc"
 type = "feature"
 size = "S"
 owner = "agent"
-blocked_by = ["M1-25", "M2-06", "M1-27"]
+blocked_by = ["M1-25", "M2-06", "M1-27", "M2-53"]
 touches = ["libs/doc/include/cs/doc/components.hpp", "libs/doc/src/project_io.cpp", "libs/doc/tests/test_wall_centre_line.cpp", "libs/editor/include/cs/editor/commands/hanging.hpp", "libs/editor/src/commands/hanging.cpp", "libs/editor/tests/test_commands.cpp"]
 goal = "A wall can have its own centre line, as ADR 0006 allows ('adjustable per project and per wall'), so that hanging (M2-15) snaps to it and a new work is hung on it. doc::Wall has no such field today, and M2-15's acceptance already reads 'the centre line (project value, or the wall's override)'."
 context = [
@@ -3226,7 +3233,7 @@ area = "gpu"
 type = "feature"
 size = "M"
 owner = "agent"
-blocked_by = ["M2-26", "M2-27", "M2-44"]
+blocked_by = ["M2-26", "M2-27", "M2-44", "M2-55"]
 touches = ["libs/gpu/include/cs/gpu/standard_tier.hpp", "libs/gpu/src/standard_tier.cpp", "libs/gpu/shaders/standard.slang", "libs/gpu/tests/test_standard_accumulation.cpp", "apps/cs-render/golden.cpp", "tests/golden/skeleton-standard/", "tests/golden/runner_checks.cmake", "tests/golden/README.md"]
 goal = "ADR 0002's 'Jittered frames accumulate while the camera is still': the Standard tier anti-aliases a still view by averaging frames drawn with sub-pixel offsets, which removes the largest remaining difference from the engine. No task did this; M1-29 (#166) measured that one sample per pixel adds 0.022 to the mean FLIP against the engine."
 context = [
@@ -3375,7 +3382,7 @@ area = "ui"
 type = "feature"
 size = "S"
 owner = "agent"
-blocked_by = ["M2-21", "M1-27"]
+blocked_by = ["M2-21", "M1-27", "M2-54"]
 touches = ["libs/ui/src/features/file_menu.cpp", "libs/ui/tests/test_file_menu_ui.cpp"]
 goal = "The file behaviour every desktop user expects: a project is one .curation file that opens, saves, and shows when it has unsaved changes. The groom of 25 November 2026 split this from M2-25, so that it can start as soon as the container lands."
 context = [
@@ -3452,6 +3459,424 @@ out_of_scope = ["Removing `configure: -DCMAKE_C_COMPILER=clang` from gpu.yml's a
 verification = [
   "rm -rf build/app && cmake --preset app -DCMAKE_CXX_COMPILER=clang++ && grep 'CMAKE_C_COMPILER:' build/app/CMakeCache.txt && cmake --build --preset app --target cs_ui_tests",
   "cmake --preset app -B build/app-mismatch -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=gcc   # stops with the message",
+]
+
+[[tasks]]
+id = "M2-51"
+epic = "E2.6"
+title = "perf-compare: no pass when nothing was checked, no fail on noise"
+area = "build"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-33"]
+touches = ["scripts/perf-compare.py", "scripts/tests/test_perf_compare.py", ".claude/skills/perf-check/SKILL.md"]
+goal = "`perf-compare.py` says pass only when something was checked, and fails only for a change bigger than the machine's noise. Today a run that no budget applies to (another size, a machine slug no budget names) prints \"pass\" and exits 0, and on the 780M the 10% baseline gate fails six of eight unchanged runs of empty-room, because a 1 ms frame's p95 and p99 move by 0.1 to 0.4 ms between runs. Every rendering pull request runs /perf-check (definition of done, step 4), so both mistakes reach every M2 rendering task now that M1-28's baseline is on main (#208, merged 2 December 2026). Filed by the review of 1 December 2026 (F-tests-005, F-tests-006)."
+context = [
+  "scripts/perf-compare.py:179-184 applies(): scene, tier, hardware ({any, machine, cpu}) and size must all match; compare() at 193-232 makes '-' rows when nothing applies, and main() at 298-299 prints 'pass: no enforced budget exceeded' and returns 0",
+  "scripts/perf-compare.py:77 REGRESSION = 0.10 against the baseline; with a baseline of 0.0 the change column prints '-' while `now > base * 1.1` flags any positive value",
+  "M1-28 (#83, PR #208): nine runs of one build on the 780M at 1920x1080, 600 frames: p50 spread 3%, p95 22%, p99 39%, gpu_time_p99 41%, load_time 87%; against the kept (better) run six of the other eight fail a p95 or p99, and the issue's own verification exited 1 once. The two options are in https://github.com/groundbeeflover/curation_sandbox/issues/83#issuecomment-7310866906",
+  ".claude/skills/perf-check/SKILL.md section 2: 'Run each frame-time benchmark twice and keep the better run if they differ by more than 5%', which puts the baseline at the good end of the noise",
+  "The owner's decision on the gate (review of 1 December 2026): both options, a regression must exceed 10% and an absolute floor per unit, and the baseline is the median of three runs",
+  "budgets.json and the baselines do not change in this task",
+]
+acceptance = [
+  "When no budget applies to the run and no baseline is given, perf-compare prints a line saying nothing was checked and exits 3 (a code of its own, named in the docstring); with a baseline but no budget it compares with the baseline as now",
+  "A metric is a regression only when it is more than 10% worse than the baseline and also worse by more than an absolute floor: 0.25 ms for times under 10 ms and 2.5% of the value above, 16 MiB for memory; the floors are constants with a comment giving the M1-28 measurements as their reason, and the table's verdict names which rule failed",
+  "A baseline value of 0 is compared by the floor alone, and its change column says 'new' instead of '-'",
+  "test_perf_compare.py gains cases for: no applicable budget (exit 3), a size that differs from the budget's, a zero baseline, a p95 10% worse but 0.1 ms (passes), and 0.5 ms worse on 1 ms (fails); each fails before the change",
+  "/perf-check runs each frame-time benchmark three times and keeps the median run (by frame_time_p95_s) for comparison and as a new baseline, and says so; its section 3 names exit 3",
+  "Both Python files carry `# SPDX-License-Identifier: Apache-2.0` after the shebang",
+]
+out_of_scope = ["Changing any budget or baseline", "cs-bench itself (M1-28) and its output format", "The SPDX line in other scripts (the conventions-check task)"]
+verification = [
+  "python3 -m unittest discover -s scripts/tests -v",
+  "python3 scripts/perf-compare.py bench/baselines/radeon-780m/empty-room-standard.json --budgets bench/budgets.json --milestone M1; echo $?   # 0, checked against the 8 ms budget",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-53"
+epic = "E2.6"
+title = "UTF-8 paths on Windows, checked writes, EXR channels counted first"
+area = "core"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-50", "M2-06"]
+touches = ["libs/core/include/cs/core/path_text.hpp", "libs/core/src/path_text.cpp", "libs/core/src/image_io.cpp", "libs/core/src/image.cpp", "libs/core/tests/test_path_text.cpp", "libs/core/tests/test_image_io.cpp", "libs/core/tests/test_image.cpp", "libs/core/tests/test_photometry.cpp", "libs/core/tests/data/", "libs/doc/src/project_io.cpp", "libs/doc/tests/test_project_paths.cpp", "libs/assets/src/project_assets.cpp", "libs/ui/src/project_assets_copy.cpp"]
+goal = "A project in a folder whose name is outside the Windows code page opens and saves on Windows; a write that fails at its last flush is reported; and an EXR file is refused for too many channels before tinyexr allocates them. Today load_project_folder and save_project_folder call path::string() on every call (MSVC throws for such a name, so the project cannot be opened at all), core's writers never close and recheck their stream, and tinyexr builds one ChannelInfo per 18 bytes of a channel list before core checks max_exr_channels. Filed by the review of 1 December 2026 (F-doc-020, F-core-016, F-core-002, F-core-003, F-core-006, F-core-008)."
+context = [
+  "libs/doc/src/project_io.cpp:1113 and :1120: `read_document(file.string(), ...)` in load_project_folder and save_project_folder; :1061-1068 the same in read_file's messages. On MSVC path::string() converts to the ANSI code page and throws std::system_error for characters outside it",
+  "libs/assets/src/project_assets.cpp:31-36 already has the fix as a local helper, `shown()`, which goes through u8string(); this task moves it to core so that every module uses one. ui's project_assets_copy.cpp:32-47 still calls string() in messages; assets' texture.cpp:182-198 does too, but M2-40 rewrites that file, so a comment on M2-40 asks it to use the helper",
+  "u8string() can itself throw on Windows for a name that is not valid UTF-16 (a lone surrogate); the helper must not throw (replace what cannot be converted with U+FFFD)",
+  "libs/core/src/image_io.cpp:44-53 write_bytes and libs/core/src/image.cpp:35-52 write_ppm check the stream after write() but never close() and check again, so an error at the final flush is lost; doc (project_io.cpp:1078-1084) and assets (project_assets.cpp:82-90) already close and check. On Linux, writing to /dev/full shows it",
+  "build/<preset>/vcpkg_installed/<triplet>/include/tinyexr.h:1363-1405 ReadChannelInfo pushes one entry per 18 bytes of the chlist attribute with no cap; image_io.cpp:183-189 checks h.num_channels against max_exr_channels (64) only after ParseEXRHeaderFromMemory. A 100 MB file of channels allocates about 1.6 GB first. The header's attributes are name, type, a 4-byte size and the value, up to a null byte",
+  "test_image_io.cpp has no case for a tiled or multipart file, subsampled channels, a duplicate R, UINT R/G/B, more than max_exr_channels, more than max_exr_decoded_bytes or a non-zero data-window origin, although read_exr refuses each",
+  "test_photometry.cpp:14,22,31 and test_image.cpp:10,19,24 carry no [accuracy] tag, so `ctest -L accuracy` skips the inverse-square and cosine tests (module labels come from the directory, CsModule.cmake:76)",
+  "write_ppm has no caller and no test; M1-07 kept it on purpose (tasks.toml, M1-07)",
+  "ci.yml's Windows job runs the whole release ctest, so a test with a non-ANSI folder name fails there before the change",
+]
+acceptance = [
+  "cs/core/path_text.hpp declares `std::string path_text(const std::filesystem::path&) noexcept`, the path in UTF-8 for messages, never throwing; test_path_text.cpp checks an ASCII name, 'Ångström Ω 項目', and (on Windows) a lone surrogate",
+  "doc's load and save, core's image messages, assets' project_assets.cpp (which drops `shown()`) and ui's project_assets_copy.cpp use it; outside assets/src/texture.cpp (M2-40), `grep -rn '\\.string()' libs/*/src` finds no path used in a message or passed as a name",
+  "test_project_paths.cpp saves and loads a project in a folder named 'Ångström Ω 項目' and gets an equal document; it fails on ci.yml's Windows job before the change and passes after",
+  "write_bytes and write_ppm close the stream and check it; a test writing a PNG and a PPM to /dev/full (Linux only) expects std::runtime_error and fails before the change",
+  "read_exr counts the chlist entries itself, bounded by the file's size, and refuses more than max_exr_channels with a message of its own before tinyexr parses the header; a test with a 10,000-channel header gets that message",
+  "test_image_io.cpp gains one small committed or generated file per refusal listed in the context, each refused with its message",
+  "test_photometry.cpp and test_image.cpp's numeric cases are tagged [accuracy]; write_ppm gains a round-trip test",
+  "/security-review run and answered in the pull request (a changed parser)",
+]
+out_of_scope = ["The EXR fuzz target's seed corpus (the fuzzing task)", "cs-render's messages (the cs-render task)", "Opening project files in bounded memory (M2-38)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L core -L doc -L assets",
+  "ctest --preset release -L accuracy",
+  "gh run list --workflow ci.yml --branch <this branch>: the Windows job passes, and failed on the first commit that added test_project_paths.cpp alone",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-54"
+epic = "E2.6"
+title = "The File menu shows file text as plain text and catches every error"
+area = "ui"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-50"]
+touches = ["libs/ui/src/message_box.hpp", "libs/ui/src/message_box.cpp", "libs/ui/src/features/file_menu.cpp", "libs/ui/tests/test_file_menu.cpp", "libs/ui/tests/ui_test.hpp"]
+goal = "Opening a project someone sent cannot make the app render markup from it, and no File menu command can end the app with an exception. Today File > Open and Save show errors through QMessageBox's static helpers, whose text format is Qt::AutoText. A project.json key reaches the error text (up to 64 bytes a segment), so `{\"<img src=\\\"//host/share/a.png\\\">\": 1}` is shown as rich text, and on Windows Qt then loads that image from the network share. Save also calls a throwing std::filesystem::exists and the path conversion outside its try, and New is not guarded at all: an exception through a Qt slot terminates the app with the curator's work. Filed by the review of 1 December 2026 (F-ui-001, F-ui-002, F-ui-016, F-ui-018)."
+context = [
+  "libs/ui/src/features/file_menu.cpp:42-43 and :71-72 `QMessageBox::warning(..., QString::fromStdString(error.what()))`; :59-64 `QMessageBox::question(... .arg(chosen))`; :57 `folder = to_path(chosen); if (std::filesystem::exists(folder / \"project.json\") ...` before the try; :84 New calls window.new_project() unguarded",
+  "Reproduced on 1 December 2026: load_project_folder on a copy of tests/scenes/skeleton with that key throws '<folder>/project.json: <img src=\"//evil/s/a.png\">: unknown field', and Qt::mightBeRichText returns true for it (libs/doc/src/project_io.cpp:436-452 shows the first 64 bytes of each key)",
+  "skeleton_commands.cpp:78-88 and sample_paintings.cpp:390-396 already build their boxes with setTextFormat(Qt::PlainText) for this reason; their two copies of warn() and Busy stay until M1-52, which edits both files, has merged (a comment on M1-52 asks it to use message_box.hpp)",
+  "Every libs/ui/src/features/*.cpp is a registered feature (cmake/CsRegistry.cmake), so the shared helper lives in libs/ui/src/",
+  "libs/ui/tests/ui_test.hpp:47-53 require_offscreen() skips when QT_QPA_PLATFORM is not offscreen, even with CS_REQUIRE_GPU=1, so a CI job without the variable would pass with the shell, viewport and sample tests skipped; ADR 0010: a green job must mean the tests ran",
+  "test_file_menu.cpp tests the menu's texts and MainWindow's open/save only; nothing drives the Open and Save error boxes or the Replace question",
+]
+acceptance = [
+  "message_box.hpp offers a warning and a yes/cancel question that always use Qt::PlainText, with the window as parent; file_menu.cpp uses them for all three boxes",
+  "[ui] An offscreen test opens a project whose project.json has the key above through the File > Open path (the folder given without the dialog) and finds the warning's textFormat() is Qt::PlainText and its text contains the key as written; it fails before the change",
+  "Save's existence check and path conversion are inside the try, with the error_code overload; New is guarded like Open and Save; a test makes the check fail (a parent folder without search permission, Linux) and gets the warning instead of termination",
+  "[ui] Tests cover: Save to a folder that already holds a project asks 'Replace the project?' with Cancel as default, and Cancel leaves the folder unchanged; an unreadable project shows 'Cannot open the project'",
+  "With CS_REQUIRE_GPU=1 and a platform other than offscreen, require_offscreen() fails the test instead of skipping it",
+  "ModalAnswerer, which the new tests need, moves to ui_test.hpp; the two copies in test_walking_skeleton.cpp and test_sample_paintings.cpp are removed by whichever of this task and M1-52 merges second (a comment on M1-52 says so)",
+  "ux-reviewer run with a screenshot of the warning",
+]
+out_of_scope = ["The other features' message boxes (already plain text) and their duplicate helpers (M1-52)", "Save As, recent files and unsaved-changes prompts (M2-48)"]
+verification = [
+  "cmake --preset app -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang && cmake --build --preset app",
+  "QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'",
+  "CS_REQUIRE_GPU=1 QT_QPA_PLATFORM=xcb ctest --preset app -L '^ui$' -R file   # fails, does not skip",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-55"
+epic = "E2.6"
+title = "cs-render reports lux without a viewpoint; a missing golden can fail"
+area = "engine"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-31"]
+touches = ["apps/cs-render/main.cpp", "apps/cs-render/common.cpp", "apps/cs-render/common.hpp", "apps/cs-render/golden.cpp", "apps/cs-render/golden.hpp", "apps/cs-render/checks.cmake", "tests/golden/README.md", "tests/golden/runner_checks.cmake"]
+goal = "cs-render's lux report works for every project the app makes, is pinned by a test, and never hides a failed reading; and a golden test with no reference for the driver fails when CS_REQUIRE_GPU=1, as a missing device does. Today cs-render refuses a project with no viewpoint, which every project built in the app is (New room, Add painting and Add spot make none), so /look and the UI's 'equal to cs-render' check cannot use it; the meter is seeded with the image's --seed; NaN and infinity are written as null; nothing runs the path tier's lux report; and a deleted or renamed ref.lavapipe.exr leaves CI green with no comparison. Filed by the review of 1 December 2026 (F-apps-002, F-apps-003, F-apps-008, F-ci-003)."
+context = [
+  "apps/cs-render/common.cpp:43 throws 'the project has no viewpoint to render from' from load_project, before the lux report is made; libs/editor/src/commands/ makes no Viewpoint",
+  "apps/cs-render/main.cpp:231-232 `lux_options.samples = arguments.lux_samples; lux_options.seed = arguments.image.seed;` so `--seed 7` changes the lux the panel (lux_panel.cpp:60-65, seed 1) is compared with",
+  "apps/cs-render/main.cpp:177-182 and :240-245 write readings with nlohmann, which writes NaN and infinity as null; :299-305 checks the stream before it is closed",
+  "apps/cs-render/checks.cmake and tests/golden/CMakeLists.txt register device-report, standard-tier and golden-runner checks; none runs `--tier path ... --out` and reads <prefix>.lux.json. main.cpp:13 promises the same files whatever the thread count",
+  "apps/cs-render/golden.cpp exits 77 (skipped) when there is no reference for the running driver (cmake/CsGolden.cmake:8-10, tests/golden/README.md:80-81); CS_REQUIRE_GPU=1 makes no device a failure but not this. gpu.yml's Linux and Windows jobs run golden.skeleton-standard against ref.lavapipe.exr",
+  "M2-43 edits golden.cpp, runner_checks.cmake and the README next; this task lands first or is merged by hand",
+]
+acceptance = [
+  "A project with no viewpoint gets a lux report: cs-render writes <prefix>.lux.json, says on stderr that there is no image without a viewpoint, writes no EXR or PNG and exits 0; a check runs it on a copy of tests/scenes/skeleton without its viewpoint and fails before the change",
+  "`--lux-seed <n>` (default 1) seeds the meter and is written to the report as luxSeed; `--seed` changes only the image; a check shows `--seed 7` leaves the lux report unchanged",
+  "A reading that is not finite makes cs-render exit 1 naming the work, instead of writing null",
+  "A check renders the skeleton's path tier at 32x18, --spp 4, with --threads 1 and --threads 4, and finds the two lux.json files byte-identical apart from the threads field; one usage error each for --size, --spp, --seed, --lux-seed and --lux-samples out of range",
+  "With CS_REQUIRE_GPU=1, `cs-render golden` with no reference for the driver exits 1 with a message naming the expected file; without it, it still exits 77; runner_checks.cmake proves both, and the README says so",
+  "The lux report's stream is closed and checked before cs-render reports success",
+]
+out_of_scope = ["The report's key names (pinned by checks.cmake and the skills)", "Standard-tier accumulation (M2-43)", "The engine's meter itself"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -R 'cs-render|golden runner' --output-on-failure",
+  "CS_REQUIRE_GPU=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json ctest --preset debug -L gpu",
+  "ctest --preset release -L golden",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-57"
+epic = "E2.6"
+title = "Check SPDX lines, include rules and module edges; pin ci.yml's actions"
+area = "build"
+type = "chore"
+size = "M"
+owner = "agent"
+blocked_by = ["M2-51", "M1-51", "M1-50"]
+touches = ["scripts/check-conventions.py", "scripts/tests/test_check_conventions.py", "scripts/tests/test_format.py", "scripts/check-dependencies.py", "scripts/fetch-samples.py", "scripts/format.py", "scripts/github-bootstrap.py", "scripts/ready-tasks.py", "scripts/tests/test_check_dependencies.py", "scripts/tests/test_fetch_samples.py", "scripts/tests/test_github_bootstrap.py", "scripts/tests/test_ready_tasks.py", ".github/workflows/ci.yml", "cmake/CsOptions.cmake", ".claude/settings.json"]
+goal = "Rules that CLAUDE.md and the blueprint state are checked by CI rather than remembered: every source file starts with its SPDX line, only libs/gpu and the ui viewport include Vulkan and only libs/ui and apps/curation include Qt, and no module declares a dependency the blueprint does not allow. ci.yml stops running third-party actions by tag in the job that writes main's caches, and has time limits. Today 11 of 13 Python files lack the SPDX line, the include rules hold only by review (gpu and ui must keep Vulkan and Qt public, so M1-40's private externals cannot enforce them), and a new edge in a module's DEPS passes CI. Filed by the review of 1 December 2026 (F-build-007, F-build-001, F-plan-005, F-build-008, F-ci-001, F-ci-005, F-build-002, F-tests-009, F-ci-009)."
+context = [
+  "`for f in $(git ls-files '*.py')`: 11 of 13 lack SPDX (tools/test-chart/make_test_chart.py has `# SPDX-License-Identifier: Apache-2.0` on line 2); every .cpp, .hpp, .slang, .cmake and CMakeLists.txt has it",
+  "CLAUDE.md, Architecture rules: only gpu (and the viewport adapter in ui) includes Vulkan; only ui and apps/curation include Qt. Blueprint section 7 says the build and review enforce them; cmake/CsModule.cmake:83,92 links EXTERNAL publicly, so anything linking cs::gpu sees volk and Vulkan headers",
+  "Blueprint section 7's module table, 'May depend on' column, marks re-exports '(re-exported)'; each libs/<m>/CMakeLists.txt declares `cs_add_module(NAME <m> DEPS ... EXPORTS ...)`. M1-40 rewrites the table's external-library column, not this one",
+  ".github/workflows/ci.yml:124 `ilammy/msvc-dev-cmd@v1` and :131 `hendrikmuhs/ccache-action@v1.2` by tag (gpu.yml:331 and :197/:338 pin the same actions by SHA, v1.13.0 and v1.2.24); :38, :40, :78, :179 actions/checkout@v4 and setup-python@v5 by tag; no job has timeout-minutes (a cold Windows build takes about 2 h)",
+  "cmake/CsOptions.cmake:31-36: under MSVC CS_SANITIZERS does nothing, while CMakePresets.json's debug preset is 'Debug, with sanitizers' and gpu.yml's Windows job configures it",
+  "scripts/format.py runs after every Edit and in CI with no test; scripts/tests/test_fetch_samples.py:3 says pytest while CI runs unittest",
+  ".claude/settings.json:11 allows `Bash(python3 scripts/*)`, which includes `github-bootstrap.py --apply` (writes to GitHub with no question), and `Bash(cmake *)` and `gh pr create *`; the /groom skill says GitHub changes are applied with the owner's agreement",
+  "Ordered after M2-51, which adds the SPDX line to perf-compare.py and its test; the check would fail on them before",
+]
+acceptance = [
+  "scripts/check-conventions.py (standard library only) exits 1, naming file and rule, when: a tracked .py, .cpp, .hpp, .slang, .cmake or CMakeLists.txt lacks the SPDX line in its first three lines; a file under libs/*/src, libs/*/include or apps/ outside libs/gpu and libs/ui/src/viewport includes <vulkan/...> or <volk.h>; one outside libs/ui and apps/curation includes a Qt header; a cs_add_module call declares a DEPS entry not in the blueprint's 'May depend on' for that module, or EXPORTS one not marked re-exported. Tests are not scanned for includes",
+  "test_check_conventions.py has one failing fixture per rule and one clean tree; ci.yml's checks job runs the script; it passes on main after the SPDX lines are added",
+  "Every Python file carries the SPDX line after its shebang",
+  "test_format.py covers format.py's is_source and excluded paths (Windows separators, out/, third_party/) and the hook's JSON input, including malformed input; test_fetch_samples.py's docstring names unittest",
+  "Every `uses:` in ci.yml is pinned by SHA with its version in a comment (the same SHAs as gpu.yml where shared); build-and-test has timeout-minutes 240 and checks 15",
+  "With CS_SANITIZERS on under MSVC, configure prints a warning that MSVC builds have no sanitizers (the debug preset's description is left to the fuzzing task, which edits CMakePresets.json)",
+  "As the owner agreed in the review of 1 December 2026, .claude/settings.json allows named scripts and `github-bootstrap.py --check|--show|--table|--graph`, not `--apply`; `cmake --preset *`, `cmake --build *` and `cmake -E *` instead of `cmake *`",
+]
+out_of_scope = ["gpu.yml (M1-51 edits it next)", "perf-compare.py and its test (M2-51)", "Enforcing the include rules in the build", "dependabot"]
+verification = [
+  "python3 scripts/check-conventions.py",
+  "python3 -m unittest discover -s scripts/tests -v",
+  "python3 scripts/format.py --check",
+  "python3 scripts/check-dependencies.py",
+  "gh run list --workflow ci.yml --branch <this branch>: green",
+]
+
+[[tasks]]
+id = "M2-58"
+epic = "E2.6"
+title = "AGENTS.md, the README and three ADRs say what is true"
+area = "build"
+type = "docs"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-31", "M1-39", "M1-40"]
+touches = ["AGENTS.md", "README.md", "docs/adr/0001-engine.md", "docs/adr/0007-project-files-undo-exports.md", "docs/adr/0010-gpu-tests-in-ci.md", "docs/dependencies.md", "CLAUDE.md"]
+goal = "The files another agent or a visitor reads first are correct. AGENTS.md's first paragraph runs into the first command and loses the Commands heading, its skill paths point at .Codex/, which does not exist, and its UI-test command `-L ui` also runs any label containing 'ui'; the README says nothing is usable and an unbalanced fence turns its Licence section into code; ADR 0010 embeds a workflow gpu.yml no longer follows; ADR 0001 lists libpng and libjpeg-turbo; ADR 0007 does not say the id generator reads a clock; docs/dependencies.md lists nlohmann-json for doc only though cs-render links it; CLAUDE.md's SI rule has no word on ADR 0004's millimetres in catalogue manifests. Filed by the review of 1 December 2026 (F-docs-001, F-plan-030, F-docs-002, F-plan-009, F-plan-012, F-apps-001, F-ui-020)."
+context = [
+  "AGENTS.md:3 'A desktop app in which mk cmake --build --preset debug ...'; :10 `ctest --preset app -L ui`; :98, :103 `.Codex/`; last changed by 72f6316 'updated readme.'. `diff CLAUDE.md AGENTS.md` shows the rest",
+  "The owner chose in the review of 1 December 2026: AGENTS.md becomes a short file that sends any agent to CLAUDE.md, so that the two cannot drift apart again",
+  "README.md:11-13 Status 'planning complete; milestone 1 ... is about to start ... Nothing is usable yet'; :104 opens ````sh and :106 closes with ```; the 'Notes for demo' section is the owner's and stays",
+  "docs/adr/0010-gpu-tests-in-ci.md, Decision and 'The workflow for M1-29'; .github/workflows/gpu.yml:1-22 describes the jobs as they are (Linux debug with sanitizers, Linux release goldens, the app job, Windows debug engine and gpu tests)",
+  "docs/adr/0001-engine.md, Libraries table; docs/dependencies.md: PNG and JPEG through stb. libs/doc/src/uuid.cpp:85,92-95: system_clock and SplitMix64 seeded by hash_seed; the clock is injectable",
+  "apps/cs-render/CMakeLists.txt:5,12 links nlohmann_json for its report and golden descriptors; docs/dependencies.md:74 names doc only; check-dependencies.py reads that table",
+  "docs/adr/0004-catalogue.md:103 stores width, height and depth in mm in the manifest; data/samples/paintings/*.json follow it",
+  "M1-40 also edits CLAUDE.md (architecture rules) and blueprint section 7; this task changes one line of CLAUDE.md's units rule",
+]
+acceptance = [
+  "AGENTS.md is at most 15 lines: what the project is in one sentence, and that every agent reads CLAUDE.md and the documents it links before working; it holds no commands or rules of its own and no `.Codex/` path",
+  "README.md renders with its Licence section as text (one fence style, balanced) and its Status names what works today and the milestone in progress",
+  "ADR 0010 gains a dated 'Since' section saying the workflow has moved on and where it is described now (gpu.yml's header, docs/dependencies.md); its decision is unchanged",
+  "ADR 0001's Libraries table matches docs/dependencies.md; ADR 0007 has one sentence on the id generator (UUIDv7: a clock for the time, hash_seed and SplitMix64 for the rest, the clock injectable)",
+  "docs/dependencies.md's nlohmann-json row names cs-render as well; `python3 scripts/check-dependencies.py` passes",
+  "CLAUDE.md's units rule names the exception: catalogue and sample manifests keep museum millimetres (ADR 0004), converted where read",
+]
+out_of_scope = ["docs/notes/", "The README's demo notes", "Blueprint section 7 (M1-40)", "ADR statuses (the owner's)"]
+verification = [
+  "wc -l AGENTS.md   # at most 15; grep -c CLAUDE.md AGENTS.md   # at least 1",
+  "grep -rn 'Codex' AGENTS.md CLAUDE.md README.md; echo $?   # 1",
+  "python3 scripts/check-dependencies.py",
+]
+
+[[tasks]]
+id = "M2-52"
+epic = "E2.6"
+title = "Compile keeps positions within 1 km and light values within range"
+area = "world"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-50", "M1-42"]
+touches = ["libs/world/include/cs/world/compile.hpp", "libs/world/src/compile.cpp", "libs/world/tests/test_problems.cpp", "libs/world/tests/test_extent.cpp", "libs/light/include/cs/light/distribution.hpp", "libs/light/src/generic_spot.cpp", "libs/light/tests/test_generic_spot.cpp"]
+goal = "No project file, however hostile, can hand the engine a ray Embree refuses or the GPU a light it cannot hold: compile leaves out, with a problem, anything placed more than 1 km from the origin, a light of more than a million lumens or a beam narrower than 0.01 rad, and a camera with an impossible field of view or exposure; it warns beyond 100 m, where the engine's ray offset passes the 1 mm stand-off. Today the loader accepts any finite double and compile passes it on: a viewpoint, wall end or work at 1e300 m aborts debug cs-render on Embree's assert(ray.valid()) and gives 0 lx quietly in release. A uniform-cone spot also returns 0 cd for a NaN direction where every other path gives NaN. Filed by the review of 1 December 2026 (F-doc-013, F-world-006, F-world-014, F-light-002, F-engine-008); the bound of 1 km is the physics reviewer's."
+context = [
+  "Reproduced on 1 December 2026 (debug cs-render, tests/scenes/skeleton copied): a viewpoint at 1e300 m, a wall end at 1e300 m, or a work 1e200 m wide aborts in Embree's bvh_intersector1.cpp:60 assert(ray.valid()); release returns 0 lx. libs/doc/src/project_io.cpp:57-58: Range positive is open-ended",
+  "Physics reviewer: float spacing is 0.061 mm at 1 km and 0.98 mm at 10 km. libs/engine/src/scene.cpp:249-252 ray_offset_m = max(1e-5 |p|, 1e-5) passes min_face_offset_m (1 mm, compile.hpp:58) at 100 m and the frame's front lip (5 mm) at 500 m; libs/gpu/src/scene.cpp:300 stores world-space vertices as floats, so at 10 km the stand-off is one float step and the work and its wall fight in depth",
+  "The GPU keeps peak_cd as a float: a flux whose peak exceeds 3.4e38 cd becomes inf. GenericSpot::check_peak refuses only a peak that is infinite as a double",
+  "libs/core/src/colour.cpp:36 cct_to_linear_rgb clamps to 1667-25000 K silently; Viewpoint.ev100 and field_of_view_rad reach Camera unchecked (compile.cpp:391-404)",
+  "Every M1 command writes valid values (editor lighting.cpp:211); M2-41 adds value checks on commit for live documents, but files loaded from disk reach compile directly, and compile.hpp promises it never throws for a document load_project_folder accepts",
+  "libs/light/src/generic_spot.cpp:99-101: with exponent 0 (beam = field) relative_intensity returns `theta <= half_beam ? 1 : 0`, so a NaN direction gives 0 cd, while the other branch and distribution.hpp:23-24 give NaN. hypot(NaN, inf) is +inf (C Annex F), so the check belongs in intensity_cd on each component, before theta is computed",
+  "test_problems.cpp:63-266 asserts four of compile's problems; none of 'only works hung on a wall', 'work or wall is not in the document', 'cannot be hung', 'fixture type is not in', 'only luminaires on a track', 'no position in the world' or 'room cannot be built' is tested",
+]
+acceptance = [
+  "compile.hpp documents max_extent_m = 1000 and far_extent_m = 100 as [C] constants with the physics reviewer's reasons; an entity any of whose points (outline, heights, wall ends, a work's corners, a fixture's position or aim point, a viewpoint) lies beyond max_extent_m on any axis, or is not finite, is left out with a problem naming the limit",
+  "[world][accuracy] The skeleton moved by (900, 900, 0) m gives the engine's 25 direct grid lux within 0.1% of the unmoved scene (the reason: 0.061 mm float spacing moves lux by about 2 delta / d); a copy with one point at 1001 m gives exactly one problem and the rest of the world unchanged",
+  "An entity beyond far_extent_m and within max_extent_m is compiled and gets a problem saying lux near its surfaces may be wrong so far from the origin",
+  "A luminaire whose lumens times dimming exceed 1e6 lm, or whose fixture type's beam angle is under 0.01 rad, is left out with a problem; a colour temperature outside 1667-25000 K is shown at the nearest end with a problem; a viewpoint whose field of view is not within (0, pi) or whose ev100 is not within [-10, 30] is left out with a problem",
+  "GenericSpot::intensity_cd returns NaN when any component of the direction is NaN or infinite, in both branches; test_generic_spot.cpp checks a NaN in each component and (NaN, inf, 0) for a uniform cone and for a 24/36 degree spot, and fails before the change",
+  "test_problems.cpp asserts each of the seven untested problems with a document that provokes it",
+  "physics-reviewer run before the pull request; `ctest --preset debug -L world -L light -L engine` passes",
+]
+out_of_scope = ["Value checks on commit (M2-41)", "Tightening the engine's ray offset with error bounds (a later engine task if the 100 m warning proves too strict)", "The loader's ranges (doc)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L world -L light -L engine",
+  "ctest --preset release -L accuracy",
+  "./build/debug/apps/cs-render/cs-render <skeleton copy with a viewpoint at 1e300 m> --tier path --size 32x18 --spp 4 --seed 1 --out build/out/far   # exits with a problem, no abort",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-56"
+epic = "E2.6"
+title = "gpu::Scene keeps texture indices in step and is tested with several"
+area = "gpu"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-31"]
+touches = ["libs/gpu/src/scene.cpp", "libs/gpu/include/cs/gpu/scene.hpp", "libs/gpu/include/cs/gpu/offscreen.hpp", "libs/gpu/tests/test_scene_textures.cpp", "tests/integration/test_standard_vs_engine.cpp"]
+goal = "With eight sample paintings shipping (#203), the Standard tier draws the right texture on every work, and the promise that out of memory costs one painting, not the scene, holds. Today texture_for sets a material's texture index before two parallel push_backs: if either throws, a later material sharing the asset gets the next painting's texture, or an index the host binds as white while the shader still samples it as textured, or record_upload reads past the end of pending (undefined behaviour). Any failure of the RGBA16F format query is reported as 'the device cannot sample RGBA16F', though only VK_ERROR_FORMAT_NOT_SUPPORTED means that, and it is queried once per texture inside the catch. No test binds two textures in one frame. Four comments in gpu are stale. Filed by the review of 1 December 2026 (F-gpu-020, F-gpu-021, F-gpu-009, F-gpu-010, F-gpu-011, F-gpu-012, F-gpu-026); the GPU reviewer confirmed each and wrote the test's cases."
+context = [
+  "libs/gpu/src/scene.cpp:320-336 texture_for: `entry->second = textures_.size(); textures_.push_back(...); pending.push_back(...)` inside a catch-all that turns any exception into a problem; scene.cpp:251 record_upload reads pending[t].level_offsets for every t < textures_.size()",
+  "standard_tier.cpp:682 binds white_set_ when the index is past texture_sets_.size(); standard.slang:110 tests `texture != no_texture`, so the shader samples white and shows albedo 1 instead of the base colour",
+  "scene.cpp:171-175 `if (vkGetPhysicalDeviceImageFormatProperties(...) != VK_SUCCESS) return \"the device cannot sample RGBA16F textures\"`; vk.xml lists OUT_OF_HOST_MEMORY, OUT_OF_DEVICE_MEMORY, FORMAT_NOT_SUPPORTED, UNKNOWN and VALIDATION_FAILED; the format and usage are required, so the errors that happen are out of memory. The same pattern in standard_tier.cpp and offscreen.cpp is M2-44's to fold into one helper (a comment on M2-44 says so)",
+  "Stale: scene.hpp:27-28 (gpu does EXPORT core, world and assets: libs/gpu/CMakeLists.txt); scene.hpp:15-16 names SV_VertexID and shaderDrawParameters, while standard.slang:7-10 and :79 use SV_VulkanVertexID counted in the whole buffer; offscreen.hpp:4-6 says cs-render and the goldens render through it (only test_offscreen.cpp and test_draw_parameters.cpp do; cs-render uses StandardTier::render, apps/cs-render/standard.cpp:83); tests/integration/test_standard_vs_engine.cpp:213 says M1-44's pass is to come (merged in 8b62687, #178)",
+  "device.hpp and device.cpp's shaderDrawParameters wording is M2-45's (a comment there): PR #208 changed device.* last",
+]
+acceptance = [
+  "texture_for reserves textures_ and pending before the materials loop, outside the try, pushes both and sets the map entry last; a test that makes the loader throw std::bad_alloc for the second of three assets finds every other material with its own texture, exactly one problem, and pending.size() == textures_.size()",
+  "The format query runs once in Scene's constructor, before the loop and outside the per-texture catch: VK_ERROR_FORMAT_NOT_SUPPORTED gives the 'cannot sample' problem for every texture; any other error throws std::runtime_error as scene.hpp promises",
+  "[gpu] test_scene_textures.cpp renders one Standard frame on lavapipe with: texture indices in a different order from the materials; draws in the order A, B, A; a third material sharing A; a Lambert drawn between textured draws; textures of 8 x 8 and 4 x 2 texels; and an asset that fails to load, which shows its base colour with exactly one problem. Every pixel matches the expected colour within half-float error; validation is clean",
+  "The four stale comments say what is true (wording for scene.hpp:15-16 from standard.slang:7-10)",
+  "gpu-reviewer run; `CS_REQUIRE_GPU=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json ctest --preset debug -L gpu` passes with VK_LAYER_VALIDATE_BEST_PRACTICES=1",
+]
+out_of_scope = ["Streaming textures and bounding their memory (the bounded-ring task and M2-27)", "The supports/image_fits copies in standard_tier.cpp and offscreen.cpp (M2-44)", "device.hpp and device.cpp (M2-45)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug",
+  "CS_REQUIRE_GPU=1 VK_LAYER_VALIDATE_BEST_PRACTICES=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json ctest --preset debug -L gpu",
+  "ctest --preset release -L golden",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-59"
+epic = "E2.6"
+title = "Fuzz every parser in CI, with seed corpora and two new targets"
+area = "ci"
+type = "chore"
+size = "M"
+owner = "agent"
+blocked_by = ["M1-40", "M1-52", "M2-58"]
+touches = ["cmake/CsModule.cmake", "CMakePresets.json", ".github/workflows/fuzz.yml", "libs/core/fuzz/corpus/", "libs/editor/fuzz/title_from_file_name.cpp", "libs/editor/fuzz/corpus/", "libs/ui/src/sample_manifest.hpp", "libs/ui/src/sample_manifest.cpp", "libs/ui/src/features/sample_paintings.cpp", "libs/ui/fuzz/read_sample_manifest.cpp", "libs/ui/fuzz/corpus/", "libs/ui/tests/test_sample_manifest.cpp", "docs/dependencies.md"]
+goal = "CLAUDE.md's rule that every parser has a libFuzzer target holds, and the targets run somewhere other than a developer's shell. Today the two targets (read_exr, load_texture) start from nothing with -runs=1000, no workflow builds the fuzz preset, M2 exit criterion 9 (60 s without findings) is a manual step, the sample-painting manifest reader sits in an anonymous namespace of a Qt feature with no target, and editor::title_from_file_name repairs hostile bytes with none. Filed by the review of 1 December 2026 (F-core-004, F-ci-004, F-ui-003, F-editor-005, F-assets-008)."
+context = [
+  "cmake/CsModule.cmake:122-137: every libs/<m>/fuzz/*.cpp becomes cs_<m>_fuzz_<stem>, with a smoke test `-runs=1000 -seed=1` and no corpus; M1-40 edits this file first (blocked)",
+  "libs/ui/src/features/sample_paintings.cpp:132-230 read_manifest and its helpers parse data/samples/paintings/*.json with QJsonDocument (QtCore only); M1-52 edits this file first (blocked). ui is built only with CS_BUILD_APP (the app preset)",
+  "libs/editor/include/cs/editor/work_title.hpp:29 title_from_file_name(std::string_view) repairs invalid UTF-8 and control characters from a file name",
+  "M2 exit criterion 9: fuzz targets for images, checklists and project files run 60 s without findings (M2-09, M2-12, M2-21 add targets); M2-32 adds TIFF's",
+  "gpu.yml pins actions by SHA and installs Qt with jurplel/install-qt-action; the fuzz preset is Clang on Linux only",
+]
+acceptance = [
+  "Each fuzz target may have libs/<m>/fuzz/corpus/<stem>/ with a few small valid inputs (each at most 4 KB, at most 64 KB a target); the smoke test passes that folder when it exists; read_exr gets a corpus made by its tests' writer (load_texture's comes with M2-32, which owns libs/assets/fuzz/)",
+  "read_manifest moves out of the feature into libs/ui/src/sample_manifest.{hpp,cpp}, QtCore only, with its bounds unchanged and test_sample_manifest.cpp covering a valid manifest and one refusal per bound; libs/ui/fuzz/read_sample_manifest.cpp fuzzes it; the fuzz preset sets CS_BUILD_APP so ui's targets build",
+  "libs/editor/fuzz/title_from_file_name.cpp checks that every result is valid UTF-8 without control characters and at most the documented length",
+  ".github/workflows/fuzz.yml (actions pinned by SHA, timeout-minutes set) builds the fuzz preset on pull requests that change a libs/*/src parser or libs/*/fuzz, and nightly on main, runs each target 60 s from its corpus, and uploads any crash input as an artifact; a planted crash in a scratch commit makes it fail",
+  "docs/dependencies.md says ui's fuzz targets link QtCore",
+  "CMakePresets.json's debug preset description says its sanitizers apply with GCC and Clang (MSVC builds have none)",
+]
+out_of_scope = ["Fuzz targets that M2-09, M2-12, M2-21 and M2-32 bring", "OSS-Fuzz", "Coverage reports"]
+verification = [
+  "cmake --preset fuzz && cmake --build --preset fuzz && ctest --preset fuzz -L fuzz",
+  "./build/fuzz/libs/ui/cs_ui_fuzz_read_sample_manifest libs/ui/fuzz/corpus/read_sample_manifest -max_total_time=60",
+  "gh run list --workflow fuzz.yml --branch <this branch>: green",
+]
+
+[[tasks]]
+id = "M2-60"
+epic = "E2.6"
+title = "Apply ADR 0003's albedo range, 0.02 to 0.90, to paintings' images"
+area = "assets"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M1-31", "M1-42", "M2-08", "M2-43", "M2-40", "M2-62"]
+touches = ["libs/assets/include/cs/assets/texture.hpp", "libs/assets/src/texture.cpp", "libs/assets/tests/test_texture.cpp", "libs/engine/include/cs/engine/textures.hpp", "libs/material/include/cs/material/painting_material.hpp", "libs/material/include/cs/material/brdf.hpp", "tests/golden/skeleton-path/", "tests/golden/skeleton-standard/", "tests/integration/test_skeleton_work_lux.cpp"]
+goal = "A painting's photograph is read as a surface that real paint can be: ADR 0003 bounds diffuse albedo to 0.02-0.90, and the headers say it is applied on import, but nothing applies it, so a black patch reflects nothing and a white one 100%. The clamp belongs in assets::load_texture, before the mip chain, which both the engine and the GPU load through, so every level and both tiers see the same texels. Direct lux does not change; images and both skeleton goldens do. Filed by the review of 1 December 2026 (F-assets-004, F-material-002, F-plan-010); the physics reviewer agreed and measured the change."
+context = [
+  "docs/adr/0003-materials.md:54: diffuse albedo 0.02 to 0.90. libs/engine/include/cs/engine/textures.hpp:72-74 says it is not applied yet; libs/material painting_material.hpp:30-31 and brdf.hpp:59 say it is applied on import",
+  "Both tiers already clamp to [0, 1] with NaN as 0 (engine textures.cpp:30-33, standard.slang:99-111), so they agree today; the clamp only narrows the range",
+  "Physics reviewer: the skeleton chart's linear values run from 0.0037 to 0.896 and 44% of channel values are below 0.02; at about 1000 lx a black patch rises from about 1.2 to about 6.4 nits, far beyond meanAbsoluteError_nits 0.02 in both golden test.json files, so both references change; the 0.90 ceiling changes nothing in them. test_skeleton_work_lux.cpp:326 already asserts that direct lux is bit-identical with a black chart",
+  "M2-40 will rework load_texture's decoding row by row; the clamp is per texel and moves with it",
+  "Uniform paint colours (M2-10's presets) need the same bound in world::compile, with a problem; walls and frames are not paintings and keep their own ranges",
+]
+acceptance = [
+  "assets::painting_albedo_min = 0.02 and painting_albedo_max = 0.90 are declared in texture.hpp with ADR 0003 as their source; load_texture clamps each channel of level 0 to them (NaN to the minimum) before build_mip_chain",
+  "[assets] A test image with channels 0, 1 and 255 loads with 0.02, the linear value of 1, and 0.90 at level 0, and no level outside the range",
+  "[accuracy] test_skeleton_work_lux.cpp: direct lux on the skeleton work is bit-identical before and after; total lux moves by less than 0.1%",
+  "Both skeleton goldens are updated with `cs-render golden tests/golden/<name> --update`, the pull request saying why and showing before and after images; no tolerance changes",
+  "The three comments say what is true",
+  "physics-reviewer run before the pull request",
+]
+out_of_scope = ["ICC profiles (M2-09)", "Uniform paint colours and presets (M2-10)", "EXIF orientation and .jpeg/.jpg names (a comment on M2-11)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L assets -L engine",
+  "ctest --preset release -L accuracy && ctest --preset release -L golden",
+  "CS_REQUIRE_GPU=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json ctest --preset debug -L gpu",
+]
+
+[[tasks]]
+id = "M2-61"
+epic = "E2.6"
+title = "gpu::Scene streams textures through a bounded staging ring"
+area = "gpu"
+type = "feature"
+size = "M"
+owner = "agent"
+blocked_by = ["M2-56", "M2-44"]
+touches = ["libs/gpu/include/cs/gpu/scene.hpp", "libs/gpu/src/scene.cpp", "libs/gpu/src/standard_tier.cpp", "libs/gpu/tests/test_scene_streaming.cpp"]
+goal = "Opening gallery-50 cannot hold its fifty photographs in memory at once. Today gpu::Scene decodes every texture into float RGB with all its mips, keeps them all pending, and stages them in one buffer: at 4096 x 4096 that is about 268 MB a work, 13.4 GB for fifty, and about 8.9 GB of RGBA16F staging, more than lavapipe's largest buffer, so the scene throws after taking about 13 GB. M2-27 then chooses which levels are resident; this task gives it a Scene that can upload a level at a time. Filed by the review of 1 December 2026 (F-plan-022, F-gpu-002), from the GPU reviewer's design."
+context = [
+  "libs/gpu/src/scene.cpp:310-345 texture_for keeps an assets::Texture (every mip, float RGB) per asset in `pending`; record_upload (:251) stages them all in one buffer before the first frame",
+  "M2-27's acceptance caps uploads at 32 MB a frame; one RGBA16F mip 0 at 4096 x 4096 is 128 MB, so a level is uploaded in sub-rectangles over several frames and the old level stays bound until the new one is complete",
+  "Every queue submit, wait, present and vkDeviceWaitIdle is on the GUI thread today (OneTimeCommands, Scene::download*, presenter.cpp, vulkan_window.cpp); VkQueue needs external synchronisation, so this task keeps a single submitting thread",
+  "M2 exit criterion 6 and the blueprint's memory row (as amended on 1 December 2026): process memory other than GPU memory at most 2 GB on gallery-50",
+]
+acceptance = [
+  "Scene's constructor reads only each texture's asset reference and size (from the file's header) and decodes nothing; a texture is decoded when it is requested, converted straight into staging, and its float copy dropped before the next texture is decoded",
+  "Staging is a ring of (per-frame cap, 32 MB by default) x frames in flight, reused after each frame's fence; a level larger than the cap is uploaded in sub-rectangles over several frames, and the level it replaces stays bound until it is complete",
+  "Images are made per resident level; an image and its descriptor set are freed only after the last frame that used them has finished (validation clean with VK_LAYER_VALIDATE_BEST_PRACTICES=1)",
+  "[gpu] 50 materials naming ten distinct 2048 x 2048 textures on lavapipe: peak staging memory at most cap x frames in flight, no decoded float image alive after its upload, every work textured after enough frames, and process memory other than GPU memory rising by at most 64 MB plus one decoded texture",
+  "scene.hpp documents the new lifetime rules; the skeleton golden still passes",
+  "gpu-reviewer run",
+]
+out_of_scope = ["Choosing which level is resident, and the texture budget (M2-27)", "Decoding on another thread (M2-27)", "KTX2 and BC7 (M4)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug",
+  "CS_REQUIRE_GPU=1 VK_LAYER_VALIDATE_BEST_PRACTICES=1 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json ctest --preset debug -L gpu",
+  "ctest --preset release -L golden",
+  "python3 scripts/format.py --check",
+]
+
+[[tasks]]
+id = "M2-62"
+epic = "E2.6"
+title = "The engine keeps one capped texture level per painting"
+area = "engine"
+type = "feature"
+size = "S"
+owner = "agent"
+blocked_by = ["M2-40", "M2-55"]
+touches = ["libs/engine/include/cs/engine/textures.hpp", "libs/engine/src/textures.cpp", "libs/engine/tests/test_textures.cpp", "apps/cs-render/main.cpp"]
+goal = "The engine's fifty photographs fit in memory beside everything else. Today engine::load_textures keeps every painting as float RGB with all its mips, 268 MB at 4096 x 4096 and 13.4 GB for gallery-50, against M2 exit criterion 6's 2 GB. The lux the engine reports does not need that detail: direct lux does not read the texture at all, and a reduced level changes the light a painting reflects back to itself by about 2e-4 of its indirect part, which cannot be measured (physics reviewer, review of 1 December 2026). Filed by the review of 1 December 2026 (F-plan-022, F-plan-013)."
+context = [
+  "libs/engine/src/textures.cpp loads through assets::load_texture (all levels) and keeps them for the scene's lifetime; the path tracer and the meter sample them",
+  "Physics reviewer: direct lux unchanged; total lux changes by about (1.4 mm / 0.1 m)^2 of the work's reflected light; path-traced images blur once a texel covers more than a pixel, so stills keep the full image; the skeleton chart is 292 x 368 (0.40 texel/mm), so a 512 cap changes no accuracy test or golden",
+  "M2-40 brings row-by-row downsampling (libs/assets/include/cs/assets/downsample.hpp), so a level can be made without holding the full image as float",
+  "512 x 512 float RGB with mips is about 4.2 MB; fifty works about 210 MB",
+]
+acceptance = [
+  "engine::load_textures takes a max_side (default 512): each painting keeps the largest level whose long side is at most max_side, made without holding the full image as float RGB; 0 keeps the full image",
+  "cs-render's path tier keeps the full image for stills; the lux report, the app's lux and cs-bench use the default",
+  "[engine][accuracy] On the skeleton, direct lux is bit-identical and total lux within 0.1% with max_side 512 and 0; a test with a 4096 x 4096 texture finds the engine holds at most 5 MB for it",
+  "physics-reviewer run",
+]
+out_of_scope = ["The GPU's textures (M2-61, M2-27)", "Choosing the level from the ray footprint (ray differentials, M3 stills)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L engine",
+  "ctest --preset release -L accuracy && ctest --preset release -L golden",
 ]
 
 # ---------------------------------------------------------------------------------------------
