@@ -87,8 +87,8 @@ MAX_FILE_BYTES = 1 << 20
 MAX_VALUE = 1e15
 REGRESSION = 0.10  # a metric more than this much worse than the baseline fails, past a floor
 # The floors: a regression must also be worse than the baseline by more than these, in absolute
-# terms. M1-28 (#83) ran one build (eight times; a ninth at the next revision) on the Radeon 780M at 1920x1080, 600 frames: the
-# p50 moved 3% but the p95 22% and the p99 39%, by 0.1 to 0.4 ms on a frame of about 1 ms (the
+# terms. M1-28 (#83) ran one build nine times (the ninth at the next revision) on the Radeon
+# 780M at 1920x1080, 600 frames: the p50 moved 3% but the p95 22% and the p99 39%, by 0.1 to 0.4 ms on a frame of about 1 ms (the
 # desktop compositor sharing the GPU, clock changes), and the 10% rule alone failed six of eight
 # unchanged runs. A real scene has frames of 8 to 16 ms, where the same jitter is 1% to 5% and
 # the 10% rule holds on its own. 2.5% of 10 ms is the 0.25 ms floor, so the two agree there.
