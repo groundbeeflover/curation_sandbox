@@ -50,8 +50,12 @@ void guarded(MainWindow& window, const QString& title, const Command& command) {
     } catch (const std::exception& error) {
         warn(window, title, QString::fromStdString(error.what()));
     } catch (...) {
-        warn(window, title, MainWindow::tr("An error that the app cannot describe stopped it."));
+        warn(window, title, MainWindow::tr("An unexpected error stopped this command."));
     }
+}
+
+QString cannot_save() {
+    return MainWindow::tr("Cannot save the project");
 }
 
 void open_folder(MainWindow& window, const FolderChooser& choose_folder) {
@@ -76,22 +80,22 @@ std::optional<std::filesystem::path> folder_to_save_to(MainWindow& window,
     std::error_code error;
     const bool holds_project = std::filesystem::exists(folder / "project.json", error);
     if (error) {
-        warn(window, MainWindow::tr("Cannot save the project"),
-             MainWindow::tr("Cannot look in %1 for a project: %2")
+        warn(window, cannot_save(),
+             MainWindow::tr("Cannot look in “%1” for a project (%2). Choose another folder.")
                  .arg(chosen, QString::fromLocal8Bit(error.message())));
         return std::nullopt;
     }
     if (holds_project &&
-        !ask_yes_or_cancel(
-            window, MainWindow::tr("Replace the project?"),
-            MainWindow::tr("%1 already holds a project. Replace it with this one?").arg(chosen))) {
+        !ask_yes_or_cancel(window, MainWindow::tr("Replace the project?"),
+                           MainWindow::tr("“%1” already holds a project. Replace it with this one?")
+                               .arg(chosen))) {
         return std::nullopt;
     }
     return folder;
 }
 
 void save(MainWindow& window, const FolderChooser& choose_folder) {
-    guarded(window, MainWindow::tr("Cannot save the project"), [&] {
+    guarded(window, cannot_save(), [&] {
         std::optional<std::filesystem::path> folder = window.project_folder();
         if (!folder) {
             folder = folder_to_save_to(window, choose_folder);
