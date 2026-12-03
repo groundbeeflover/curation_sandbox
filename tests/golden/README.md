@@ -49,7 +49,9 @@ so each driver they run on has its own reference, named from the device report's
 (`cs-render --device-report` prints it): `ref.lavapipe.exr` for Mesa's software renderer
 (llvmpipe), which CI runs, and `ref.radv.exr` for Mesa's AMD driver, which the owner's Radeon
 780M runs. Another driver gets its name in lower case, such as `ref.nvidia.exr`. A test with no
-reference for the driver that runs it is **skipped**, not passed.
+reference for the driver that runs it is **skipped**, not passed, unless `CS_REQUIRE_GPU=1` is
+set, as in CI, when it **fails** and names the file it looked for: a reference deleted or renamed
+cannot leave CI green.
 
 **Which Mesa.** ADR 0010 makes CI's build the authority for lavapipe: `ref.lavapipe.exr` is taken
 from the GPU workflow's `golden-out` artefact (below), rendered by the Mesa and LLVM that
@@ -78,7 +80,7 @@ label is `golden`, plus `gpu` when the tier is not `path`. `cs-render golden` ex
   included);
 - **2** for a mistake on its command line;
 - **77**, which CTest reports as skipped, when there is no reference for the driver, or no Vulkan
-  device for the Standard tier without `CS_REQUIRE_GPU=1`.
+  device for the Standard tier. With `CS_REQUIRE_GPU=1` set, as in CI, either is a failure, 1.
 
 When a test fails, `build/<preset>/golden-out/<name>/` holds:
 
@@ -91,7 +93,8 @@ When a test fails, `build/<preset>/golden-out/<name>/` holds:
 | `flip.png` | FLIP's error at every pixel, as FLIP's magma heat map: black is no visible difference, yellow the largest |
 | `ref.<driver>.exr` | The candidate reference: the render as `--update` would write it |
 
-A test skipped for want of a reference writes the candidate alone. CI uploads `golden-out/` as an
+A test that has no reference writes the candidate alone, whether it skips or, under
+`CS_REQUIRE_GPU=1`, fails. CI uploads `golden-out/` as an
 artefact, so a first run on a driver, or one after a Mesa upgrade, gives the file to commit. The
 next passing run removes them all. `--out <folder>` writes them elsewhere. Without `--update`,
 nothing in the test's directory is ever written.
@@ -237,7 +240,8 @@ They work on copies in the build directory:
 - **The spot 10% brighter:** skeleton-path, with the spot's lumens raised by 10%, fails. It writes
   its six images, and leaves its test directory untouched.
 - **A missing reference, and `--update`:** on a small copy of skeleton-path, a missing reference
-  skips and writes only the candidate reference to the out folder; `--update` writes the same
+  skips and writes only the candidate reference to the out folder, and under `CS_REQUIRE_GPU=1`
+  fails (exit 1), names `ref.cpu.exr` and writes the same candidate; `--update` writes the same
   file as the reference; the next run passes without writing the test directory; a different
   seed fails and writes the candidate too; the next passing run removes the failure images and
   the candidate.
@@ -248,4 +252,6 @@ They work on copies in the build directory:
 Two tests with the `gpu` and `cs-render` labels check cs-render's GPU commands
 (`apps/cs-render/checks.cmake`): `--device-report` prints the device report, with validation on
 in a debug build under `CS_REQUIRE_GPU=1`, and `--tier standard` writes the skeleton's EXR, PNG
-and lux report.
+and lux report. Four more, with the `cs-render` label alone, check its lux report on the CPU: a
+project with no viewpoint gets one and no image; `--lux-seed` seeds the meter and `--seed` only
+the image; 1 and 4 threads write the same files; and numbers out of range are usage errors.

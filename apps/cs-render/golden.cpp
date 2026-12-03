@@ -54,7 +54,7 @@ constexpr std::string_view usage =
     "--device-report` names it). Exits with 0 when the mean FLIP and the mean absolute error are\n"
     "within test.json's tolerances, 1 when they are not or on an error (any validation message\n"
     "included), and 77 (skipped) when there is no reference, or no Vulkan device for the\n"
-    "Standard tier unless CS_REQUIRE_GPU=1 is set.\n"
+    "Standard tier; with CS_REQUIRE_GPU=1 set, as in CI, either is a failure, 1.\n"
     "\n"
     "On a failure it writes render.exr, render.png, reference.png, difference.exr,\n"
     "difference.png and flip.png (the FLIP heat map) to --out, by default\n" CS_GOLDEN_OUT_DIR
@@ -480,9 +480,18 @@ int run(const Arguments& arguments) {
 
     const cs::Image stored = write_candidate(render, candidate_path);
     if (!fs::exists(reference_path)) {
-        std::cout << "  skipped: no reference for " << driver << ", " << utf8(reference_path)
-                  << "\n  wrote the candidate " << utf8(candidate_path) << "; `cs-render golden "
-                  << utf8(folder) << " --update` makes the reference (tests/golden/README.md)\n";
+        // Under CS_REQUIRE_GPU=1, as in CI, a reference deleted or renamed fails the test rather
+        // than leaving it skipped and the run green.
+        const bool required = gpu_required();
+        std::cout << (required ? "  failed" : "  skipped") << ": no reference for " << driver
+                  << ", " << utf8(reference_path) << "\n  wrote the candidate "
+                  << utf8(candidate_path) << "; `cs-render golden " << utf8(folder)
+                  << " --update` makes the reference (tests/golden/README.md)\n";
+        if (required) {
+            std::cerr << "cs-render golden: " << utf8(reference_path)
+                      << " is missing, and CS_REQUIRE_GPU=1 requires a reference for every test\n";
+            return exit_failure;
+        }
         return exit_skip;
     }
     const cs::Image reference = cs::read_exr(reference_path);

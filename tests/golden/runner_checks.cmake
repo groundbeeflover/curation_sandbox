@@ -11,7 +11,8 @@
 #   CHECK=update    Acceptance criterion 4, on a cheap copy (32 x 18, 4 samples per pixel):
 #                   1. with no reference the test skips (exit 77), writes nothing in the test
 #                      folder, and writes the candidate reference ref.cpu.exr, a half-float EXR,
-#                      in the out folder and nothing else (M1-29);
+#                      in the out folder and nothing else (M1-29); with CS_REQUIRE_GPU=1 it fails
+#                      instead (exit 1), naming ref.cpu.exr, and writes the same (M2-55);
 #                   2. --update writes a half-float reference, and nothing in the out folder;
 #                   3. the next run (on 2 threads) passes, "matches", and writes nothing;
 #                   4. seed 2 fails, "differs", writes the six images and the candidate, and
@@ -46,6 +47,10 @@ endif()
 function(fail text)
     message(FATAL_ERROR "FAIL (${CHECK}): ${text}")
 endfunction()
+
+# CS_REQUIRE_GPU=1 makes a missing reference a failure rather than a skip, and CI's GPU workflow
+# sets it for every test: the runs below have it only where a check sets it.
+unset(ENV{CS_REQUIRE_GPU})
 
 # --- The golden test this works from ---------------------------------------------------------------
 
@@ -395,6 +400,19 @@ if(CHECK STREQUAL "update")
     file(SHA256 "${out_dir}/ref.cpu.exr" candidate_hash)
     expect_unchanged("${what}" "${out_dir}" "ref.cpu.exr=${candidate_hash}")
     message(STATUS "ok: ${what}: skipped, the candidate ref.cpu.exr written and nothing else")
+
+    # With CS_REQUIRE_GPU=1, as in CI, the same is a failure that names the file it looked for, so
+    # that a reference deleted or renamed cannot leave CI green; the candidate is written as before.
+    set(what "1. no reference, with CS_REQUIRE_GPU=1")
+    set(ENV{CS_REQUIRE_GPU} 1)
+    run_golden("${what}" "${test_dir}" --out "${out_dir}")
+    unset(ENV{CS_REQUIRE_GPU})
+    expect_exit("${what}" 1)
+    expect_word("${what}" "ref.cpu.exr")
+    expect_word("${what}" "cs_require_gpu")
+    expect_unchanged("${what}" "${test_dir}" "${only_test_json}")
+    expect_unchanged("${what}" "${out_dir}" "ref.cpu.exr=${candidate_hash}")
+    message(STATUS "ok: ${what}: fails, names ref.cpu.exr and writes the candidate")
 
     # 2. --update writes the reference, a half-float EXR of the test's size, and nothing else.
     set(what "2. --update with no reference")
