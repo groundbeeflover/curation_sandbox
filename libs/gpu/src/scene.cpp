@@ -149,9 +149,9 @@ MaterialData material_values(const world::Material& material) {
 // ---- Textures, checked -------------------------------------------------------------------------
 
 // What the device can hold as one RGBA16F texture, asked once per scene, or nothing when it cannot
-// sample RGBA16F at all. Only VK_ERROR_FORMAT_NOT_SUPPORTED says that: the format and usage are
-// ones Vulkan requires, so the other errors the query returns are the device running out of
-// memory, and throw.
+// sample RGBA16F at all. Only VK_ERROR_FORMAT_NOT_SUPPORTED says that. The format and usage are
+// ones Vulkan requires, so the other errors the query returns (out of memory in practice) are
+// failures, and throw.
 std::optional<VkImageFormatProperties> texture_limits(VkPhysicalDevice physical_device) {
     VkImageFormatProperties properties{};
     const VkResult result = vkGetPhysicalDeviceImageFormatProperties(
@@ -332,6 +332,9 @@ Scene::Scene(const Device& device, const world::World& world, const TextureLoade
     const std::optional<VkImageFormatProperties> limits =
         most_textures > 0 ? texture_limits(device.physical_device()) : std::nullopt;
     std::vector<PendingTexture> pending; // parallel to textures_
+    static_assert(std::is_nothrow_move_constructible_v<Texture> &&
+                      std::is_nothrow_move_constructible_v<PendingTexture>,
+                  "adding a texture must only move it into the room reserved here");
     textures_.reserve(most_textures);
     pending.reserve(most_textures);
     problems_.reserve(most_textures);

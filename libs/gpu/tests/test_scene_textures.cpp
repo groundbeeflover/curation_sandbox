@@ -317,8 +317,7 @@ TEST_CASE("scene textures: a loader that throws std::bad_alloc for the second of
     }
 
     // Every level of both textures holds its own asset's pixels: the staged pixels were in step
-    // with the textures (were they shorter, the upload would read past their end, which the
-    // debug build's AddressSanitizer reports).
+    // with the textures, each texture's levels copied from its own.
     for (std::uint32_t t = 0; t < scene.textures().size(); ++t) {
         const cs::assets::Texture& source = textures.at(scene.textures()[t].asset.sha256);
         REQUIRE(scene.textures()[t].mip_levels == source.levels.size());
