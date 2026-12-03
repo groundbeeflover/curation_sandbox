@@ -10,9 +10,11 @@
 #                        slug and name, each slug as perf-compare.py reads one.
 #   CHECK=run            `cs-bench <empty-room> --tier standard --size 320x180 --frames 10
 #                        --out <result>.json` exits with 0 and writes the result schema of
-#                        scripts/perf-compare.py; then `perf-compare.py <result> --milestone M1`
-#                        exits with 0. No budget applies at 320x180 on lavapipe, so that checks
-#                        only that perf-compare reads what cs-bench writes.
+#                        scripts/perf-compare.py; then `perf-compare.py <result> --milestone M1
+#                        --baseline <result>` exits with 0. No budget applies at 320x180 on
+#                        lavapipe, and without a baseline perf-compare exits with 3 (nothing was
+#                        checked), so the result is its own baseline: that checks only that
+#                        perf-compare reads what cs-bench writes.
 #
 # Without a Vulkan device the GPU checks print "cs-bench check skipped: no Vulkan device", which
 # CTest shows as skipped (SKIP_REGULAR_EXPRESSION), unless CS_REQUIRE_GPU=1 is set: then they fail.
@@ -213,9 +215,10 @@ elseif(CHECK STREQUAL "run")
     if("${PYTHON}" STREQUAL "" OR "${PYTHON}" MATCHES "NOTFOUND")
         fail("python3 is needed to run perf-compare.py, and CMake found none")
     endif()
-    set(what "perf-compare.py <result> --milestone M1")
+    set(what "perf-compare.py <result> --milestone M1 --baseline <result>")
     message(STATUS "${what}")
     execute_process(COMMAND "${PYTHON}" "${PERF_COMPARE}" "${result_file}" --milestone M1
+        --baseline "${result_file}"
         RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
     message("  exit code: ${result}\n  stdout:\n${out}\n  stderr:\n${err}")
     if(NOT result EQUAL 0)

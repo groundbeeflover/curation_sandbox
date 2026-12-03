@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Compare a benchmark result with the performance budgets and with the machine's baseline.
 
     python3 scripts/perf-compare.py build/bench/empty-room.json --budgets bench/budgets.json \\
         --baseline bench/baselines/radeon-780m/empty-room-standard.json --milestone M1
 
 Prints a Markdown table, ready for a pull request: one row per measured metric (and per budget
-that applies to it), with metric, budget, baseline, now, change and verdict. Exits 1 when
+that applies to it), with metric, budget, baseline, now, change and verdict. Exits 0 for a pass,
+which means something was checked and nothing failed. Exits 1 when
 - a budget enforced at or before --milestone (its enforced_from) is exceeded, or
-- a metric is more than 10% worse than the baseline.
+- a metric is a regression against the baseline: more than 10% worse and also worse by more than
+  a floor, 0.25 ms for a time under 10 ms (2.5% of the value above it) and 16 MiB for memory.
+  The floor keeps the run-to-run noise of a short frame from failing a run: 22% to 39% on the
+  tails of a 1 ms frame, 0.1 to 0.4 ms (see TIME_FLOOR_S). A baseline of 0 is compared by the
+  floor alone, and its change column says "new". The verdict names the rule that failed.
 A budget not enforced yet is still reported, with the milestone it counts from, so the gap stays
 visible, and so is a metric that a budget or the baseline has but the run did not measure,
 without failing (lux, bake and still timings come from runs of their own). Without a baseline
 file (a machine's first run) only the budgets are compared; the missing file must still be where
 the run's baseline belongs, <machine>/<scene>-<tier>.json, so that a mistyped path cannot skip
-the comparison. Exits 2 on input it cannot use.
+the comparison. Exits 2 on input it cannot use. Exits 3 when nothing was checked: no budget
+applies to a metric the run measured (another scene, tier, machine or size) and the baseline,
+if there is one, has none of them either. That is neither a pass nor a failure; the run needs a
+budget or a baseline to be judged by.
 
 A budget in bench/budgets.json applies to a run of its scene and tier, on its reference hardware
 (the run's machine or CPU slug, or "any"), and at its size where it names one.
@@ -74,7 +83,16 @@ ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = 1
 MAX_FILE_BYTES = 1 << 20
 MAX_VALUE = 1e15
-REGRESSION = 0.10  # a metric more than this much worse than the baseline fails
+REGRESSION = 0.10  # a metric more than this much worse than the baseline fails, past a floor
+# The floors: a regression must also be worse than the baseline by more than these, in absolute
+# terms. M1-28 (#83) ran one build nine times on the Radeon 780M at 1920x1080, 600 frames: the
+# p50 moved 3% but the p95 22% and the p99 39%, by 0.1 to 0.4 ms on a frame of about 1 ms (the
+# desktop compositor sharing the GPU, clock changes), and the 10% rule alone failed six of eight
+# unchanged runs. A real scene has frames of 8 to 16 ms, where the same jitter is 1% to 5% and
+# the 10% rule holds on its own. 2.5% of 10 ms is the 0.25 ms floor, so the two agree there.
+TIME_FLOOR_S = 0.25e-3  # for a time under 10 ms
+TIME_FLOOR_SHARE = 0.025  # of the baseline above 10 ms
+MEMORY_FLOOR_BYTES = 16 * 2**20  # 16 MiB, the owner's figure: M1-28 measured times, not memory
 TIERS = ("standard", "raytraced")
 METRICS = {  # name: unit, in the order of the table
     "frame_time_p50_s": "s", "frame_time_p95_s": "s", "frame_time_p99_s": "s",
@@ -84,6 +102,7 @@ METRICS = {  # name: unit, in the order of the table
     "bake_preview_time_s": "s", "bake_full_time_s": "s", "bake_frame_time_p95_s": "s",
     "still_1080p_time_s": "s", "still_4k_time_s": "s",
 }
+EXIT_NOTHING_CHECKED = 3  # 0 pass, 1 fail, 2 unusable input: see the docstring
 SLUG = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 MILESTONE = re.compile(r"M([1-9][0-9]?)")
 
@@ -190,12 +209,47 @@ def fmt(value: float, unit: str) -> str:
     return f"{value * 1e3:.2f} ms" if value < 1 else f"{value:.2f} s"
 
 
+def floor(name: str, base: float) -> float:
+    """How much worse than the baseline value a metric must be, in its own unit, before it
+    is a regression however many percent that is."""
+    if METRICS[name] == "bytes":
+        return MEMORY_FLOOR_BYTES
+    return max(TIME_FLOOR_S, TIME_FLOOR_SHARE * base)
+
+
+def fmt_floor(name: str, value: float) -> str:
+    return f"{value / 2**20:g} MiB" if METRICS[name] == "bytes" else fmt(value, "s")
+
+
+def against_baseline(name: str, now: float, base: float) -> tuple[str | None, str | None]:
+    """How a metric stands against its baseline value: (reason, note). The reason names the
+    rule that failed, when a regression is both more than REGRESSION worse and more than the
+    floor worse. The note says when the percentage alone would have failed it and the floor
+    forgives it as noise. A baseline of 0 has no percentage: the floor alone judges it."""
+    unit, limit, worse_by = METRICS[name], floor(name, base), now - base
+    limit_text = fmt_floor(name, limit)
+    if base == 0:
+        if worse_by > limit:
+            return f"more than {limit_text} above the baseline of 0", None
+        if worse_by > 0:
+            return None, (f"only {fmt(worse_by, unit)} above the baseline of 0, "
+                          f"within the {limit_text} floor")
+        return None, None
+    if now <= base * (1 + REGRESSION):
+        return None, None
+    if worse_by > limit:
+        return f"more than {REGRESSION:.0%} and {limit_text} worse than the baseline", None
+    return None, (f"{now / base - 1:+.1%} but only {fmt(worse_by, unit)} worse, "
+                  f"within the {limit_text} floor")
+
+
 def compare(result: dict, budgets: list[dict], baseline: dict | None,
-            milestone: int) -> tuple[list[list[str]], list[str]]:
-    """The table's rows, and a line for each failure. A metric that a budget or the baseline
-    has but the run did not measure gets a row saying so; it does not fail, because lux, bake
-    and still timings come from runs of their own."""
-    rows, failures = [], []
+            milestone: int) -> tuple[list[list[str]], list[str], bool]:
+    """The table's rows, a line for each failure, and whether anything was checked: a measured
+    metric compared with a budget that applies or with the baseline. A metric that a budget or
+    the baseline has but the run did not measure gets a row saying so; it does not fail,
+    because lux, bake and still timings come from runs of their own."""
+    rows, failures, checked = [], [], False
     measured, before = result["metrics"], baseline["metrics"] if baseline else {}
     applicable = [b for b in budgets if applies(b, result)]
     names = set(measured) | set(before) | {b["metric"] for b in applicable}
@@ -205,8 +259,14 @@ def compare(result: dict, budgets: list[dict], baseline: dict | None,
         def show(value: float | None) -> str:
             return "-" if value is None else fmt(value, unit)
 
-        change = f"{now / base - 1:+.1%}" if now is not None and base else "-"
-        worse = now is not None and base is not None and now > base * (1 + REGRESSION)
+        if now is None or base is None:
+            change = "-"
+        elif base == 0:
+            change = "new" if now > 0 else "+0.0%"
+        else:
+            change = f"{now / base - 1:+.1%}"
+        regression, forgiven = (against_baseline(name, now, base)
+                                if now is not None and base is not None else (None, None))
         for budget in [b for b in applicable if b["metric"] == name] or [None]:
             reasons, notes = [], []
             if now is None:
@@ -220,16 +280,19 @@ def compare(result: dict, budgets: list[dict], baseline: dict | None,
                 else:
                     notes.append(f"{'over' if over else 'within'} budget, "
                                  f"enforced from {budget['enforced_from']}")
-            if worse:
-                reasons.append(f"more than {REGRESSION:.0%} worse than the baseline")
+            if regression:
+                reasons.append(regression)
+            if forgiven:
+                notes.append(forgiven)
             verdict = ([f"FAIL: {', '.join(reasons)}"] if reasons else []) + notes
-            checked = budget is not None or base is not None
+            compared = now is not None and (budget is not None or base is not None)
+            checked = checked or compared
             rows.append([name, show(budget["limit"] if budget else None), show(base), show(now),
                          change,
-                         "; ".join(verdict) or ("pass" if checked else "-")])
-        if worse:
+                         "; ".join(verdict) or ("pass" if compared else "-")])
+        if regression:
             failures.append(f"{name} {show(now)} against {show(base)} in the baseline")
-    return rows, failures
+    return rows, failures, checked
 
 
 def table(rows: list[list[str]]) -> str:
@@ -278,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
-    rows, failures = compare(result, budgets, baseline, args.milestone)
+    rows, failures, checked = compare(result, budgets, baseline, args.milestone)
     width, height = result["size"]
     print(f"{result['scene']}, {result['tier']} tier, {width}x{height}, on {result['machine']} "
           f"and {result['cpu']}, git {result.get('git_revision', 'unknown')}; "
@@ -295,8 +358,15 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         print("FAIL:\n" + "\n".join(f"- {failure}" for failure in failures))
         return 1
+    if not checked:
+        print("nothing was checked: no budget applies to a metric this run measured, and "
+              + ("the baseline has none of them either" if baseline else "there is no baseline")
+              + ". Not a pass, and not a failure. Judge the run by a baseline, or by a budget "
+              "that names its scene, tier, hardware and size.")
+        return EXIT_NOTHING_CHECKED
     print("pass: no enforced budget exceeded"
-          + (", nothing more than 10% worse than the baseline" if baseline else ""))
+          + (", no metric a regression against the baseline (more than 10% and its floor "
+             "worse)" if baseline else ""))
     return 0
 
 
