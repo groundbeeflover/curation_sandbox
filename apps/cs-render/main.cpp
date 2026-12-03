@@ -54,6 +54,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace {
 
@@ -346,9 +347,16 @@ int run(const Arguments& arguments) {
         cs::write_exr(*image, exr, cs::ExrChannels::float32);
         cs::write_png(*image, png, ev100);
     } else {
-        // An image an earlier run left here would be taken for this project's.
-        fs::remove(exr);
-        fs::remove(png);
+        // An image an earlier run left here would be taken for this project's. One that cannot be
+        // removed is only a warning: the lux report is what this run is for.
+        for (const fs::path& stale : {exr, png}) {
+            std::error_code error;
+            fs::remove(stale, error);
+            if (error) {
+                std::cerr << "cs-render: warning: cannot remove " << stale.string()
+                          << ", an earlier run's image: " << error.message() << '\n';
+            }
+        }
     }
     {
         std::ofstream file(lux_json, std::ios::binary | std::ios::trunc);
@@ -372,8 +380,11 @@ int run(const Arguments& arguments) {
         std::cout << arguments.image.width << " x " << arguments.image.height << " at "
                   << samples_per_pixel << " spp on " << threads << " threads";
     }
-    std::cout << ": load " << load_s << " s, render " << render_s << " s, lux " << lux_s
-              << " s, total " << seconds_since(start) << " s\n";
+    std::cout << ": load " << load_s << " s";
+    if (image) {
+        std::cout << ", render " << render_s << " s";
+    }
+    std::cout << ", lux " << lux_s << " s, total " << seconds_since(start) << " s\n";
     if (image) {
         std::cout << "  " << exr.string() << "\n  " << png.string() << " (EV100 " << ev100
                   << (automatic ? ", automatic" : "") << ")\n";
