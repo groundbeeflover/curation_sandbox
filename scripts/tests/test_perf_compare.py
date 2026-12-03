@@ -345,13 +345,31 @@ class NoiseFloor(unittest.TestCase):
         self.assertEqual(perf.TIME_FLOOR_SHARE, 0.025)
         self.assertEqual(perf.MEMORY_FLOOR_BYTES, 16 * 2**20)
         self.assertEqual(perf.floor("frame_time_p95_s", 0.001), 0.25e-3)
-        self.assertEqual(perf.floor("load_time_s", 0.0099), 0.25e-3)
-        self.assertEqual(perf.floor("gpu_time_p99_s", 0.0), 0.25e-3)
+        self.assertEqual(perf.floor("frame_time_p50_s", 0.001), 0.25e-3)
         # Above 10 ms the floor is 2.5% of the value (both rules agree at 10 ms).
         self.assertAlmostEqual(perf.floor("frame_time_p95_s", 0.010), 0.25e-3)
         self.assertAlmostEqual(perf.floor("still_1080p_time_s", 40.0), 1.0)
         self.assertEqual(perf.floor("gpu_memory_bytes", 4e9), 16 * 2**20)
         self.assertEqual(perf.floor("process_memory_bytes", 0), 16 * 2**20)
+
+    def test_the_noisier_metrics_have_floors_of_their_own(self):
+        self.assertEqual(perf.TAIL_FLOOR_S, 0.5e-3)
+        self.assertEqual(perf.LOAD_FLOOR_S, 12e-3)
+        for name in ("frame_time_p99_s", "gpu_time_p99_s"):
+            self.assertEqual(perf.floor(name, 0.0), 0.5e-3, name)
+            self.assertEqual(perf.floor(name, 0.001), 0.5e-3, name)
+            # The 2.5% share takes over above 20 ms.
+            self.assertEqual(perf.floor(name, 0.016), 0.5e-3, name)
+            self.assertAlmostEqual(perf.floor(name, 0.040), 1.0e-3, msg=name)
+        self.assertEqual(perf.floor("load_time_s", 0.0), 12e-3)
+        self.assertEqual(perf.floor("load_time_s", 0.019), 12e-3)
+        self.assertAlmostEqual(perf.floor("load_time_s", 3.0), 75e-3)  # 2.5% of a 3 s load
+        # Every other time keeps the floor of the issue, the p50s and p95s above all.
+        own = {"frame_time_p99_s", "gpu_time_p99_s", "load_time_s"}
+        self.assertEqual(set(perf.TIME_FLOORS_S), own)
+        for name, unit in perf.METRICS.items():
+            if unit == "s" and name not in own:
+                self.assertEqual(perf.floor(name, 0.001), perf.TIME_FLOOR_S, name)
 
     def test_10_percent_worse_but_0_1_ms_passes_and_says_why(self):
         before = with_metrics(RESULT, frame_time_p95_s=0.0009)
@@ -407,6 +425,80 @@ class NoiseFloor(unittest.TestCase):
         self.assertEqual(code, 1, out)  # +20%, 20 MB
         self.assertIn("FAIL: more than 10% and 16 MiB worse than the baseline",
                       row(out, "gpu_memory_bytes")[0][5])
+
+    def test_the_p99s_need_0_5_ms(self):
+        # Just over the floor fails, just under passes; both are 49% or 51% on a 1 ms tail, so
+        # the 10% rule is not the one deciding. p95 keeps its 0.25 ms: see the last check.
+        for name in ("frame_time_p99_s", "gpu_time_p99_s"):
+            with self.subTest(name=name):
+                before = with_metrics(RESULT, **{name: 0.001})
+                code, out = self.run(with_metrics(RESULT, **{name: 0.00149}), baseline=before)
+                self.assertEqual(code, 0, out)
+                cells = row(out, name)[0]
+                self.assertEqual(cells[4], "+49.0%")
+                self.assertIn("within the 0.50 ms floor", cells[5])
+                code, out = self.run(with_metrics(RESULT, **{name: 0.00151}), baseline=before)
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL: more than 10% and 0.50 ms worse than the baseline",
+                              row(out, name)[0][5])
+        before = with_metrics(RESULT, frame_time_p95_s=0.001)
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.00124), baseline=before)
+        self.assertEqual(code, 0, out)
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.00126), baseline=before)
+        self.assertEqual(code, 1, out)
+
+    def test_load_time_needs_12_ms(self):
+        before = with_metrics(RESULT, load_time_s=0.015)
+        code, out = self.run(with_metrics(RESULT, load_time_s=0.02699), baseline=before)
+        self.assertEqual(code, 0, out)  # +80%, but 11.99 ms
+        cells = row(out, "load_time_s")[0]
+        self.assertEqual(cells[4], "+79.9%")
+        self.assertIn("within the 12.00 ms floor", cells[5])
+        code, out = self.run(with_metrics(RESULT, load_time_s=0.02701), baseline=before)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL: more than 10% and 12.00 ms worse than the baseline",
+                      row(out, "load_time_s")[0][5])
+
+    def test_a_heavy_scene_is_still_judged_by_the_percentage(self):
+        # 16 ms p99 and a 3 s load: 10% (1.6 ms, 300 ms) is far above both floors, so the new
+        # figures change nothing there.
+        before = with_metrics(RESULT, frame_time_p99_s=0.016, load_time_s=3.0)
+        code, out = self.run(with_metrics(RESULT, frame_time_p99_s=0.0175, load_time_s=3.29),
+                             baseline=before)
+        self.assertEqual(code, 0, out)  # +9.4% and +9.7%
+        code, out = self.run(with_metrics(RESULT, frame_time_p99_s=0.0177, load_time_s=3.0),
+                             baseline=before)
+        self.assertEqual(code, 1, out)  # +10.6%, 1.7 ms
+        code, out = self.run(with_metrics(RESULT, frame_time_p99_s=0.016, load_time_s=3.31),
+                             baseline=before)
+        self.assertEqual(code, 1, out)  # +10.3%, 310 ms
+
+    # M1-28's nine runs of empty-room on the Radeon 780M (git 973789c eight times, fd3e83c
+    # once), in milliseconds: frame_time_p99_s, gpu_time_p99_s, load_time_s. One build, so no
+    # run is a regression of another.
+    M1_28 = [(0.988, 0.890, 18.925), (1.375, 1.224, 19.163), (1.352, 1.254, 15.581),
+             (1.086, 1.038, 10.873), (1.026, 0.999, 16.909), (1.000, 0.901, 13.295),
+             (1.073, 1.009, 10.359), (1.027, 0.912, 19.354), (1.279, 1.129, 18.288)]
+    M1_28_METRICS = ("frame_time_p99_s", "gpu_time_p99_s", "load_time_s")
+
+    def test_no_two_runs_of_the_same_build_fail_on_the_p99s_or_the_load_time(self):
+        pairs = [(a, b) for a in self.M1_28 for b in self.M1_28 if a is not b]
+        self.assertEqual(len(pairs), 72)
+        for a, b in pairs:
+            for name, before, now in zip(self.M1_28_METRICS, a, b):
+                reason, _ = perf.against_baseline(name, now * 1e-3, before * 1e-3)
+                self.assertIsNone(reason, f"{name}: {before} to {now} ms")
+
+    def test_the_floor_of_the_p95_failed_those_runs(self):
+        # Why the floors differ: with 10% and 0.25 ms (2.5% of the baseline above 10 ms) these
+        # same 72 ordered pairs fail 16 times on frame_time_p99_s, 7 on gpu_time_p99_s and 27
+        # on load_time_s.
+        def failing(index):
+            return sum(1 for a in self.M1_28 for b in self.M1_28 if a is not b
+                       and b[index] > a[index] * 1.1
+                       and b[index] - a[index] > max(0.25, 0.025 * a[index]))
+
+        self.assertEqual([failing(i) for i in range(3)], [16, 7, 27])
 
     def test_a_budget_still_fails_whatever_the_floor_says(self):
         code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.0081),

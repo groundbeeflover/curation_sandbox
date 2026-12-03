@@ -56,9 +56,20 @@ The script exits:
 - **0**: something was checked and nothing failed.
 - **1**: a budget already enforced at the current milestone is exceeded (each budget's
   `enforced_from` says when it starts to count), or a metric is a regression against the baseline:
-  more than 10% worse and also worse by more than a floor, 0.25 ms for a time under 10 ms
-  (2.5% above) and 16 MiB for memory. The verdict column names the rule that failed. Budgets not
-  enforced yet are still reported, so the gap is visible.
+  more than 10% worse and also worse by more than a floor. The floors, from M1-28's nine runs of one
+  build on the 780M:
+  - 0.25 ms for a time under 10 ms (2.5% of the baseline above it): the p50s and p95s, and every
+    time not listed below;
+  - 0.5 ms for `frame_time_p99_s` and `gpu_time_p99_s`: their nine runs spread 0.39 ms, and 0.5 is
+    that plus 30%;
+  - 12 ms for `load_time_s`: an empty room's load took 10 to 19 ms, 9 ms between two runs, and 12
+    is that plus 30%;
+  - 16 MiB for memory.
+
+  Past 20 ms (p99) and 480 ms (load) the 2.5% share is the larger floor, and in a real scene the
+  10% rule decides alone. The verdict column names the rule that failed, and says "within the
+  floor" where the percentage alone would have failed the metric. Budgets not enforced yet are
+  still reported, so the gap is visible.
 - **2**: an input it cannot use (a file that is not a result, a baseline for other conditions).
 - **3**: nothing was checked. No budget applies to the run (budgets name a scene, a tier, hardware
   and often a size) and there is no baseline value to compare with. This is not a pass: report it

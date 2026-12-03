@@ -10,10 +10,12 @@ that applies to it), with metric, budget, baseline, now, change and verdict. Exi
 which means something was checked and nothing failed. Exits 1 when
 - a budget enforced at or before --milestone (its enforced_from) is exceeded, or
 - a metric is a regression against the baseline: more than 10% worse and also worse by more than
-  a floor, 0.25 ms for a time under 10 ms (2.5% of the value above it) and 16 MiB for memory.
-  The floor keeps the run-to-run noise of a short frame from failing a run: 22% to 39% on the
-  tails of a 1 ms frame, 0.1 to 0.4 ms (see TIME_FLOOR_S). A baseline of 0 is compared by the
-  floor alone, and its change column says "new". The verdict names the rule that failed.
+  a floor, 0.25 ms for a time under 10 ms (2.5% of the value above it) and 16 MiB for memory,
+  except 0.5 ms for the two p99s and 12 ms for load_time_s, which are noisier. The floor keeps
+  the run-to-run noise of a short frame from failing a run: 22% to 39% on the tails of a 1 ms
+  frame, 0.1 to 0.4 ms, and 10 to 19 ms of load time (see TIME_FLOOR_S and TAIL_FLOOR_S). A
+  baseline of 0 is compared by the floor alone, and its change column says "new". The verdict
+  names the rule that failed.
 A budget not enforced yet is still reported, with the milestone it counts from, so the gap stays
 visible, and so is a metric that a budget or the baseline has but the run did not measure,
 without failing (lux, bake and still timings come from runs of their own). Without a baseline
@@ -85,7 +87,7 @@ MAX_FILE_BYTES = 1 << 20
 MAX_VALUE = 1e15
 REGRESSION = 0.10  # a metric more than this much worse than the baseline fails, past a floor
 # The floors: a regression must also be worse than the baseline by more than these, in absolute
-# terms. M1-28 (#83) ran one build nine times on the Radeon 780M at 1920x1080, 600 frames: the
+# terms. M1-28 (#83) ran one build (eight times; a ninth at the next revision) on the Radeon 780M at 1920x1080, 600 frames: the
 # p50 moved 3% but the p95 22% and the p99 39%, by 0.1 to 0.4 ms on a frame of about 1 ms (the
 # desktop compositor sharing the GPU, clock changes), and the 10% rule alone failed six of eight
 # unchanged runs. A real scene has frames of 8 to 16 ms, where the same jitter is 1% to 5% and
@@ -93,6 +95,22 @@ REGRESSION = 0.10  # a metric more than this much worse than the baseline fails,
 TIME_FLOOR_S = 0.25e-3  # for a time under 10 ms
 TIME_FLOOR_SHARE = 0.025  # of the baseline above 10 ms
 MEMORY_FLOOR_BYTES = 16 * 2**20  # 16 MiB, the owner's figure: M1-28 measured times, not memory
+# Two kinds of time are noisier than the p50 and p95 that TIME_FLOOR_S was set from. M2-51
+# replayed M1-28's nine runs (eight of one build, one of the next; medians of three by p95
+# against medians of three, 1680 pairs of runs of the same code) and the 0.25 ms floor still
+# failed 48% of them, with no real change in any:
+#   - the two p99s: the nine runs span 0.99 to 1.38 ms (frame) and 0.89 to 1.25 ms (GPU), 0.39
+#     and 0.36 ms, so two unchanged builds differ by up to 0.38 ms; 23% and 12% of the pairs
+#     failed. 0.5 ms is 1.3 times the widest spread of the nine runs, 0.39 ms: no pair fails.
+#   - load_time_s: 10.4 to 19.4 ms, 9.0 ms between two runs of one build, 41% of the pairs
+#     failed. 12 ms is 1.3 times that: no pair fails. (A run is kept whole, by its p95, so the
+#     median of three does not narrow these two: its widest gap is within 4% of a single run's.)
+# Above 20 ms (p99) and 480 ms (load) the 2.5% share is the larger and takes over. The spreads
+# come from an empty room on one machine: re-measure them when a heavier scene is baselined.
+TAIL_FLOOR_S = 0.5e-3
+LOAD_FLOOR_S = 12e-3
+TIME_FLOORS_S = {"frame_time_p99_s": TAIL_FLOOR_S, "gpu_time_p99_s": TAIL_FLOOR_S,
+                 "load_time_s": LOAD_FLOOR_S}  # the metrics that have a floor of their own
 TIERS = ("standard", "raytraced")
 METRICS = {  # name: unit, in the order of the table
     "frame_time_p50_s": "s", "frame_time_p95_s": "s", "frame_time_p99_s": "s",
@@ -214,7 +232,7 @@ def floor(name: str, base: float) -> float:
     is a regression however many percent that is."""
     if METRICS[name] == "bytes":
         return MEMORY_FLOOR_BYTES
-    return max(TIME_FLOOR_S, TIME_FLOOR_SHARE * base)
+    return max(TIME_FLOORS_S.get(name, TIME_FLOOR_S), TIME_FLOOR_SHARE * base)
 
 
 def fmt_floor(name: str, value: float) -> str:
