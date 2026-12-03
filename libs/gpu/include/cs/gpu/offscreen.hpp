@@ -2,8 +2,9 @@
 #pragma once
 
 // A render target without a window: an RGBA16F colour image and a depth image, drawn into with
-// dynamic rendering and read back into a cs::Image. Tests, the command-line renderer and golden
-// images render through it, headless on any device, lavapipe included (ADR 0001).
+// dynamic rendering and read back into a cs::Image, headless on any device, lavapipe included
+// (ADR 0001). Only tests draw through it (test_offscreen.cpp, test_draw_parameters.cpp):
+// cs-render and the golden images render through StandardTier::render.
 
 #include <cs/core/image.hpp>
 #include <cs/gpu/device.hpp>

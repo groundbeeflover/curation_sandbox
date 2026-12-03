@@ -210,8 +210,9 @@ TEST_CASE("standard vs engine: the skeleton renders from its viewpoint at 256 x 
     CHECK_THAT(lux_at(images, pixel), WithinRel(expected, direct_tolerance));
     CHECK_THAT(lux_at(images, pixel), WithinRel(expected, agreement));
 
-    // The picture for the pull request, tone mapped on the CPU with libs/core (M1-44 brings the
-    // GPU's own pass): the build tree's standard-out/.
+    // The picture for the pull request, tone mapped on the CPU with libs/core, as cs-render writes
+    // its images (the GPU's own pass, gpu/tonemap.hpp, is the viewport's): the build tree's
+    // standard-out/.
     const std::filesystem::path out = std::filesystem::current_path() / "standard-out";
     std::filesystem::create_directories(out);
     const std::filesystem::path png = out / "skeleton-256x144.png";
