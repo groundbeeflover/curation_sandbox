@@ -23,12 +23,12 @@ picture, and `/groom` updates its progress section weekly.
 
 | Milestone | Goal | Journeys | Tasks | Target date |
 | --- | --- | --- | --- | --- |
-| [M1 Walking skeleton](#m1-walking-skeleton) | The app opens, a room is built, one painting hangs at true size under one spotlight in candela, you walk around and read its lux | first steps of J1, J2 | 52 | 4 Dec 2026 |
-| [M2 Build and hang](#m2-build-and-hang) | Walls, frames, imports and checklists, hanging with snapping, save, undo and recovery, a 50-work gallery in budget | J1, J3; J5's undo and Save As | 50 | 15 Jan 2027 |
-| [M3 Light it right](#m3-light-it-right) | Real fixtures, painting materials and glazing, bounced light, conservation, stills | J2, J4 (stills) | about 32 | 12 Mar 2027 |
-| [M4 Curator alpha](#m4-curator-alpha) | The catalogue, installation documents, portable builds; v0.1.0 to curators | J1 to J4 | about 32 | 16 Apr 2027 |
-| [M5 Ray-traced tier](#m5-ray-traced-tier) | Ray-traced shadows, reflections and bounced light; the GPU path tracer | all, faster and finer | about 28 | 28 May 2027 |
-| [M6 Release 1.0](#m6-release-10) | Floor-plan underlay, plinths and benches, daylight, walkthroughs, 300 works, labels, signed installers; v1.0.0 | all | about 40 | 23 Jul 2027 |
+| [M1 Walking skeleton](#m1-walking-skeleton) | The app opens, a room is built, one painting hangs at true size under one spotlight in candela, you walk around and read its lux | first steps of J1, J2 | 52 | 11 Dec 2026 |
+| [M2 Build and hang](#m2-build-and-hang) | Walls, frames, imports and checklists, hanging with snapping, save, undo and recovery, a 50-work gallery in budget | J1, J3; J5's undo and Save As | 62 | 29 Jan 2027 |
+| [M3 Light it right](#m3-light-it-right) | Real fixtures, painting materials and glazing, bounced light, conservation, stills | J2, J4 (stills) | about 32 | 26 Mar 2027 |
+| [M4 Curator alpha](#m4-curator-alpha) | The catalogue, installation documents, portable builds; v0.1.0 to curators | J1 to J4 | about 32 | 30 Apr 2027 |
+| [M5 Ray-traced tier](#m5-ray-traced-tier) | Ray-traced shadows, reflections and bounced light; the GPU path tracer | all, faster and finer | about 28 | 11 Jun 2027 |
+| [M6 Release 1.0](#m6-release-10) | Floor-plan underlay, plinths and benches, daylight, walkthroughs, 300 works, labels, signed installers; v1.0.0 | all | about 40 | 6 Aug 2027 |
 
 ## Epic dependencies
 
@@ -145,7 +145,7 @@ is in place.
 | 9 | `empty-room` at 1080p on the 780M: 95th-percentile frame time at most 8 ms, checked by `perf-compare.py` against `bench/budgets.json` and saved as the first baseline | M1-28, M1-33 |
 | 10 | The Qt viewport and GPU-CI spikes are decided (ADR 0010, ADR 0011) | M1-03, M1-04 |
 | 11 | The app builds on Windows and Linux in CI, and its UI tests run headless on lavapipe | M1-31, M1-51 |
-| 12 | Every GPU test runs in CI's Windows job (MSVC debug, lavapipe), none left out; the engine's tests run there too | M1-29, M1-46, M1-48 |
+| 12 | Every GPU test runs in CI's Windows job (MSVC debug, lavapipe), none left out but the five presenter tests that need a window, which M2-45 brings; the engine's tests run there too | M1-29, M1-46, M1-48 |
 
 **Owner activity:** after the milestone, a 30-minute call with two or three curators
 (blueprint, section 11).
@@ -451,51 +451,63 @@ friends' machines (an RTX 40-series PC and an Intel integrated laptop) to record
 | M2-03 | Openings and wall finishes | editor | feature | S | agent | M1-25, M2-06 | `libs/editor/include/cs/editor/commands/openings.hpp`, `libs/editor/src/commands/openings.cpp`, `libs/editor/include/cs/editor/commands/finishes.hpp`, `libs/editor/src/commands/finishes.cpp`, `libs/editor/tests/test_openings.cpp`, `data/finishes/wall-` |
 | M2-04 | Plan view and wall drawing in the app | ui | feature | M | agent | M2-02, M2-18, M2-31, M1-27 | `libs/ui/src/features/walls.cpp`, `libs/ui/src/widgets/measurements_box.cpp`, `libs/ui/include/cs/ui/widgets/measurements_box.hpp`, `libs/ui/tests/test_walls_ui.cpp`, `docs/product/screens/m2-walls.png` |
 | M2-05 | Parametric frames from a profile | geom | feature | M | agent | M1-10 | `libs/geom/include/cs/geom/frame.hpp`, `libs/geom/src/frame.cpp`, `libs/geom/tests/test_frame.cpp` |
-| **M2-06** | Built-in library: frame styles and finishes as data files | doc | feature | M | agent | M1-08, M1-32, M1-09 | `libs/doc/include/cs/doc/library.hpp`, `libs/doc/src/library.cpp`, `libs/doc/tests/test_library.cpp`, `data/frames/`, `data/finishes/frame-`, `libs/doc/src/project_io.cpp`, `tests/scenes/skeleton/project.json` |
+| M2-06 | Built-in library: frame styles and finishes as data files | doc | feature | M | agent | M1-08, M1-32, M1-09 | `libs/doc/include/cs/doc/library.hpp`, `libs/doc/src/library.cpp`, `libs/doc/tests/test_library.cpp`, `data/frames/`, `data/finishes/frame-`, `libs/doc/src/project_io.cpp`, `tests/scenes/skeleton/project.json` |
 | M2-07 | Mats and glazing panes | geom | feature | S | agent | M2-05 | `libs/geom/include/cs/geom/mat.hpp`, `libs/geom/src/mat.cpp`, `libs/geom/tests/test_mat.cpp` |
-| M2-08 | Frames, mats and glazing in the render world | world | feature | S | agent | M2-05, M2-06, M2-07, M1-13, M2-31 | `libs/world/src/compile.cpp`, `libs/world/src/exhibits.cpp`, `libs/world/tests/test_exhibits.cpp` |
+| M2-08 | Frames, mats and glazing in the render world | world | feature | S | agent | M2-05, M2-06, M2-07, M1-13, M2-31, M1-31, M1-42 | `libs/world/src/compile.cpp`, `libs/world/src/exhibits.cpp`, `libs/world/tests/test_exhibits.cpp`, `libs/world/include/cs/world/world.hpp`, `libs/engine/src/scene.cpp`, `tests/integration/test_skeleton_work_lux.cpp` |
 | M2-09 | Colour-managed import: ICC profiles and 16-bit images | assets | feature | M | agent | M1-14, M1-02 | `libs/assets/include/cs/assets/import.hpp`, `libs/assets/src/import.cpp`, `libs/assets/src/icc.cpp`, `libs/assets/tests/test_import_colour.cpp`, `libs/assets/tests/data/icc/` |
-| M2-10 | Parse dimensions and media from museum text | editor | feature | S | agent | M1-01 | `libs/editor/include/cs/editor/parse_text.hpp`, `libs/editor/src/parse_text.cpp`, `libs/editor/tests/test_parse_text.cpp`, `libs/editor/tests/data/museum_strings.toml`, `data/presets/` |
+| M2-10 | Parse dimensions and media from museum text | editor | feature | S | agent | M1-01 | `libs/editor/include/cs/editor/parse_text.hpp`, `libs/editor/src/parse_text.cpp`, `libs/editor/tests/test_parse_text.cpp`, `libs/editor/tests/data/museum_strings.toml`, `data/presets/`, `libs/editor/fuzz/parse_text.cpp` |
 | M2-11 | Import dialog: the four questions, and hanging at the drop point | ui | feature | M | agent | M2-09, M2-10, M1-27, M2-14 | `libs/ui/src/features/import_image.cpp`, `libs/ui/src/features/import_dialog.cpp`, `libs/ui/tests/test_import_ui.cpp`, `docs/product/screens/m2-import.png` |
-| M2-12 | A fuzzed CSV reader for checklists | editor | feature | S | agent | M1-01 | `libs/editor/include/cs/editor/csv.hpp`, `libs/editor/src/csv.cpp`, `libs/editor/tests/test_csv.cpp`, `libs/editor/fuzz/fuzz_csv.cpp` |
+| M2-12 | A fuzzed CSV reader for checklists | editor | feature | S | agent | M1-01 | `libs/editor/include/cs/editor/csv.hpp`, `libs/editor/src/csv.cpp`, `libs/editor/tests/test_csv.cpp`, `libs/editor/fuzz/csv.cpp` |
 | M2-13 | Checklist panel | ui | feature | S | agent | M2-33, M2-11 | `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/tests/test_checklist_ui.cpp`, `docs/product/screens/m2-checklist.png` |
-| **M2-14** | Picking and walk collision through scene queries | editor | feature | S | agent | M1-15, M1-24, M2-31 | `libs/editor/include/cs/editor/picking.hpp`, `libs/editor/src/picking.cpp`, `libs/editor/src/camera_controller.cpp`, `libs/editor/tests/test_picking.cpp`, `libs/editor/include/cs/editor/selection.hpp`, `libs/editor/src/selection.cpp`, `libs/editor/tests/test_selection.cpp` |
-| **M2-15** | Move works along a wall, with centre-line snapping and typed values | editor | feature | M | agent | M2-14, M1-25, M2-42 | `libs/editor/include/cs/editor/tools/hang_tool.hpp`, `libs/editor/src/tools/hang_tool.cpp`, `libs/editor/tests/test_hang_tool.cpp` |
-| **M2-16** | Snapping to neighbours: equal gaps, alignment and margins | editor | feature | M | agent | M2-15 | `libs/editor/include/cs/editor/snapping.hpp`, `libs/editor/src/snapping.cpp`, `libs/editor/tests/test_snapping.cpp` |
+| M2-14 | Picking and walk collision through scene queries | editor | feature | S | agent | M1-15, M1-24, M2-31 | `libs/editor/include/cs/editor/picking.hpp`, `libs/editor/src/picking.cpp`, `libs/editor/src/camera_controller.cpp`, `libs/editor/tests/test_picking.cpp`, `libs/editor/include/cs/editor/selection.hpp`, `libs/editor/src/selection.cpp`, `libs/editor/tests/test_selection.cpp` |
+| M2-15 | Move works along a wall, with centre-line snapping and typed values | editor | feature | M | agent | M2-14, M1-25, M2-42 | `libs/editor/include/cs/editor/tools/hang_tool.hpp`, `libs/editor/src/tools/hang_tool.cpp`, `libs/editor/tests/test_hang_tool.cpp` |
+| M2-16 | Snapping to neighbours: equal gaps, alignment and margins | editor | feature | M | agent | M2-15 | `libs/editor/include/cs/editor/snapping.hpp`, `libs/editor/src/snapping.cpp`, `libs/editor/tests/test_snapping.cpp` |
 | M2-17 | Group commands and overlap warnings | editor | feature | M | agent | M2-16 | `libs/editor/include/cs/editor/commands/arrange.hpp`, `libs/editor/src/commands/arrange.cpp`, `libs/editor/include/cs/editor/warnings.hpp`, `libs/editor/src/warnings.cpp`, `libs/editor/tests/test_arrange.cpp` |
 | M2-18 | Plan and wall-elevation cameras | editor | feature | S | agent | M1-22, M1-24, M1-34 | `libs/editor/include/cs/editor/camera_views.hpp`, `libs/editor/src/camera_views.cpp`, `libs/editor/tests/test_camera_views.cpp`, `tests/integration/test_elevation_view.cpp` |
 | M2-19 | Viewport overlays: lines, dimension marks, outlines and labels | gpu | feature | M | agent | M1-22, M1-29 | `libs/gpu/include/cs/gpu/overlay.hpp`, `libs/gpu/src/overlay.cpp`, `libs/gpu/src/font_atlas.cpp`, `libs/gpu/shaders/overlay.slang`, `libs/gpu/tests/test_overlay.cpp`, `libs/gpu/tests/data/overlay/`, `data/fonts/` |
-| **M2-20** | Hanging in the viewport: drag along a wall with guides | ui | feature | M | agent | M2-15, M2-16, M2-19, M2-46, M1-27 | `libs/ui/src/features/hanging.cpp`, `libs/ui/tests/test_hanging_ui.cpp`, `docs/product/screens/m2-hanging.png` |
+| M2-20 | Hanging in the viewport: drag along a wall with guides | ui | feature | M | agent | M2-15, M2-16, M2-19, M2-46, M1-27 | `libs/ui/src/features/hanging.cpp`, `libs/ui/tests/test_hanging_ui.cpp`, `docs/product/screens/m2-hanging.png` |
 | M2-21 | The .curation file: zip container with atomic save | doc | feature | M | agent | M1-09, M1-02 | `libs/doc/include/cs/doc/container.hpp`, `libs/doc/src/container.cpp`, `libs/doc/tests/test_container.cpp`, `libs/doc/fuzz/` |
 | M2-22 | Schema versions and migrations | doc | feature | M | agent | M2-06, M1-34, M1-02, M2-42 | `libs/doc/include/cs/doc/migrate.hpp`, `libs/doc/src/migrate.cpp`, `libs/doc/src/migrations/`, `libs/doc/CMakeLists.txt`, `libs/doc/tests/test_migrate.cpp`, `libs/doc/tests/data/migrations/`, `libs/doc/src/project_io.cpp`, `libs/doc/include/cs/doc/document.hpp`, `libs/doc/include/cs/doc/work.hpp` |
-| M2-23 | Autosave journal and crash recovery | doc | feature | M | agent | M1-09, M2-21 | `libs/doc/include/cs/doc/journal.hpp`, `libs/doc/src/journal.cpp`, `libs/doc/tests/test_journal.cpp` |
+| M2-23 | Autosave journal and crash recovery | doc | feature | M | agent | M1-09, M2-21 | `libs/doc/include/cs/doc/journal.hpp`, `libs/doc/src/journal.cpp`, `libs/doc/tests/test_journal.cpp`, `libs/doc/fuzz/journal.cpp` |
 | M2-24 | Incremental render-world updates from change lists | world | feature | M | agent | M1-09, M2-08 | `libs/world/include/cs/world/update.hpp`, `libs/world/src/update.cpp`, `libs/world/tests/test_update.cpp` |
 | M2-25 | Undo, redo and crash recovery in the app | ui | feature | S | agent | M2-23, M2-41, M2-48, M1-27 | `libs/ui/src/features/edit_menu.cpp`, `libs/ui/src/features/recovery.cpp`, `libs/ui/tests/test_project_ui.cpp`, `docs/product/screens/m2-recovery.png` |
-| M2-26 | Spotlight shadow maps, cached while lights are still | gpu | feature | M | agent | M1-22, M1-29, M1-34 | `libs/gpu/include/cs/gpu/shadows.hpp`, `libs/gpu/src/shadows.cpp`, `libs/gpu/shaders/shadow.slang`, `libs/gpu/shaders/standard.slang`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/tests/test_shadows.cpp`, `tests/golden/skeleton-standard/`, `tests/integration/test_shadows_vs_engine.cpp` |
-| M2-27 | Texture residency by on-screen size, within a budget | gpu | feature | M | agent | M1-21, M2-26, M1-43, M1-48 | `libs/gpu/include/cs/gpu/residency.hpp`, `libs/gpu/src/residency.cpp`, `libs/gpu/src/scene.cpp`, `libs/gpu/tests/test_residency.cpp`, `libs/gpu/shaders/standard.slang` |
-| M2-28 | Lux on every work, recomputed in the background | engine | feature | M | agent | M1-15, M2-24, M1-28, M2-29 | `libs/engine/include/cs/engine/lux_service.hpp`, `libs/engine/src/lux_service.cpp`, `libs/engine/tests/test_lux_service.cpp`, `apps/cs-bench/`, `libs/engine/src/lighting.hpp`, `libs/engine/src/lux.cpp`, `libs/engine/src/path_tracer.cpp` |
-| M2-29 | The gallery-50 benchmark scene and a memory check in CI | ci | test | M | agent | M1-28, M1-29, M2-08, M2-27, M2-31, M1-31, M1-46, M1-51 | `apps/cs-bench/`, `bench/baselines/`, `.github/workflows/gpu.yml` |
+| **M2-26** | Spotlight shadow maps, cached while lights are still | gpu | feature | M | agent | M1-22, M1-29, M1-34 | `libs/gpu/include/cs/gpu/shadows.hpp`, `libs/gpu/src/shadows.cpp`, `libs/gpu/shaders/shadow.slang`, `libs/gpu/shaders/standard.slang`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/tests/test_shadows.cpp`, `tests/golden/skeleton-standard/`, `tests/integration/test_shadows_vs_engine.cpp`, `docs/adr/0002-rendering-tiers.md` |
+| **M2-27** | Texture residency by on-screen size, within a budget | gpu | feature | M | agent | M1-21, M2-26, M1-43, M1-48, M2-56, M2-61, M1-50 | `libs/gpu/include/cs/gpu/residency.hpp`, `libs/gpu/src/residency.cpp`, `libs/gpu/src/scene.cpp`, `libs/gpu/tests/test_residency.cpp`, `libs/gpu/shaders/standard.slang`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/ui/src/viewport/gpu_context.hpp` |
+| **M2-28** | Lux on every work, recomputed in the background | engine | feature | M | agent | M1-15, M2-24, M1-28, M2-29 | `libs/engine/include/cs/engine/lux_service.hpp`, `libs/engine/src/lux_service.cpp`, `libs/engine/tests/test_lux_service.cpp`, `apps/cs-bench/`, `libs/engine/src/lighting.hpp`, `libs/engine/src/lux.cpp`, `libs/engine/src/path_tracer.cpp` |
+| **M2-29** | The gallery-50 benchmark scene and a memory check in CI | ci | test | M | agent | M1-28, M1-29, M2-08, M2-27, M2-31, M1-31, M1-46, M1-51 | `apps/cs-bench/`, `bench/baselines/`, `.github/workflows/gpu.yml` |
 | M2-30 | Journey J1 as an automated test | editor | test | S | agent | M2-02, M2-03, M2-33, M2-15, M2-16, M2-17, M2-21 | `libs/editor/tests/test_journey_j1.cpp`, `libs/editor/tests/data/journeys/` |
-| **M2-31** | Walls, openings, finishes and placeholders in the render world | world | feature | M | agent | M2-01, M2-06, M1-13 | `libs/world/src/compile.cpp`, `libs/world/src/walls.cpp`, `libs/world/tests/test_walls_world.cpp` |
+| M2-31 | Walls, openings, finishes and placeholders in the render world | world | feature | M | agent | M2-01, M2-06, M1-13, M2-52 | `libs/world/src/compile.cpp`, `libs/world/src/walls.cpp`, `libs/world/tests/test_walls_world.cpp` |
 | M2-32 | TIFF import and fuzz targets for every image loader | assets | feature | S | agent | M2-09, M1-41, M1-43 | `libs/assets/src/tiff.cpp`, `libs/assets/tests/test_import_tiff.cpp`, `libs/assets/tests/data/tiff/`, `libs/assets/fuzz/`, `libs/assets/src/asset_file.cpp` |
 | M2-33 | Checklist rows to works, with placeholders | editor | feature | M | agent | M2-12, M2-10, M1-25 | `libs/editor/include/cs/editor/checklist.hpp`, `libs/editor/src/checklist.cpp`, `libs/editor/tests/test_checklist.cpp`, `libs/editor/tests/data/checklists/` |
 | M2-34 | Wall inspector, doorways and finishes in the app | ui | feature | S | agent | M2-04, M2-03 | `libs/ui/src/features/walls_inspector.cpp`, `libs/ui/src/features/openings_dialog.cpp`, `libs/ui/tests/test_walls_inspector_ui.cpp` |
-| **M2-35** | Work inspector and the Arrange menu | ui | feature | S | agent | M2-20, M2-17 | `libs/ui/src/features/work_inspector.cpp`, `libs/ui/src/features/arrange_menu.cpp`, `libs/ui/tests/test_work_inspector_ui.cpp` |
+| M2-35 | Work inspector and the Arrange menu | ui | feature | S | agent | M2-20, M2-17 | `libs/ui/src/features/work_inspector.cpp`, `libs/ui/src/features/arrange_menu.cpp`, `libs/ui/tests/test_work_inspector_ui.cpp` |
 | M2-36 | Incremental GPU scene updates | gpu | feature | M | agent | M2-24, M2-27 | `libs/gpu/src/scene.cpp`, `libs/gpu/src/scene_update.cpp`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/gpu/tests/test_scene_update.cpp` |
-| M2-37 | Lux on every work in the app | ui | feature | S | agent | M2-28, M2-13, M1-52 | `libs/ui/src/features/lux_bridge.cpp`, `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_lux_ui.cpp`, `docs/product/screens/m2-gallery-50.png` |
+| **M2-37** | Lux on every work in the app | ui | feature | S | agent | M2-28, M2-13, M1-52 | `libs/ui/src/features/lux_bridge.cpp`, `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_lux_ui.cpp`, `docs/product/screens/m2-gallery-50.png` |
 | M2-38 | Read project.json in bounded memory | doc | bug | M | agent | M2-22 | `libs/doc/src/project_io.cpp`, `libs/doc/include/cs/doc/project_io.hpp`, `libs/doc/tests/test_project_io_memory.cpp` |
 | M2-39 | Automatic exposure in the viewport | gpu | feature | M | agent | M1-22, M1-27 | `libs/gpu/include/cs/gpu/auto_exposure.hpp`, `libs/gpu/src/auto_exposure.cpp`, `libs/gpu/shaders/auto_exposure.slang`, `libs/gpu/tests/test_auto_exposure.cpp`, `libs/ui/src/features/auto_exposure.cpp`, `libs/ui/tests/test_auto_exposure_ui.cpp` |
 | M2-40 | Shrink large images to the Standard cap on import | assets | feature | M | agent | M2-32 | `libs/assets/include/cs/assets/downsample.hpp`, `libs/assets/src/downsample.cpp`, `libs/assets/tests/test_downsample.cpp`, `libs/assets/include/cs/assets/import.hpp`, `libs/assets/src/import.cpp`, `libs/assets/src/tiff.cpp`, `libs/assets/include/cs/assets/texture.hpp`, `libs/assets/src/texture.cpp` |
 | M2-41 | Check values on every commit | doc | feature | S | agent | M1-09, M2-38 | `libs/doc/include/cs/doc/project_io.hpp`, `libs/doc/src/project_io.cpp`, `libs/doc/include/cs/doc/history.hpp`, `libs/doc/src/history.cpp`, `libs/doc/tests/test_check_values.cpp` |
-| M2-42 | A centre line for each wall | doc | feature | S | agent | M1-25, M2-06, M1-27 | `libs/doc/include/cs/doc/components.hpp`, `libs/doc/src/project_io.cpp`, `libs/doc/tests/test_wall_centre_line.cpp`, `libs/editor/include/cs/editor/commands/hanging.hpp`, `libs/editor/src/commands/hanging.cpp`, `libs/editor/tests/test_commands.cpp` |
-| M2-43 | The Standard tier accumulates jittered frames while still | gpu | feature | M | agent | M2-26, M2-27, M2-44 | `libs/gpu/include/cs/gpu/standard_tier.hpp`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/shaders/standard.slang`, `libs/gpu/tests/test_standard_accumulation.cpp`, `apps/cs-render/golden.cpp`, `tests/golden/skeleton-standard/`, `tests/golden/runner_checks.cmake`, `tests/golden/README.md` |
-| M2-44 | GraphicsPipeline with descriptor set layouts | gpu | chore | S | agent | M1-44, M2-26 | `libs/gpu/include/cs/gpu/pipeline.hpp`, `libs/gpu/src/pipeline.cpp`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/src/tonemap.cpp`, `libs/gpu/tests/test_pipeline.cpp` |
+| M2-42 | A centre line for each wall | doc | feature | S | agent | M1-25, M2-06, M1-27, M2-53 | `libs/doc/include/cs/doc/components.hpp`, `libs/doc/src/project_io.cpp`, `libs/doc/tests/test_wall_centre_line.cpp`, `libs/editor/include/cs/editor/commands/hanging.hpp`, `libs/editor/src/commands/hanging.cpp`, `libs/editor/tests/test_commands.cpp` |
+| M2-43 | The Standard tier accumulates jittered frames while still | gpu | feature | M | agent | M2-26, M2-27, M2-44, M2-55 | `libs/gpu/include/cs/gpu/standard_tier.hpp`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/shaders/standard.slang`, `libs/gpu/tests/test_standard_accumulation.cpp`, `apps/cs-render/golden.cpp`, `tests/golden/skeleton-standard/`, `tests/golden/runner_checks.cmake`, `tests/golden/README.md` |
+| **M2-44** | GraphicsPipeline with descriptor set layouts | gpu | chore | S | agent | M1-44, M2-26 | `libs/gpu/include/cs/gpu/pipeline.hpp`, `libs/gpu/src/pipeline.cpp`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/src/tonemap.cpp`, `libs/gpu/tests/test_pipeline.cpp` |
 | M2-45 | Present fences, and the presenter tested on Windows | gpu | chore | S | agent | M1-23, M1-48 | `libs/gpu/include/cs/gpu/presenter.hpp`, `libs/gpu/src/presenter.cpp`, `libs/gpu/include/cs/gpu/device.hpp`, `libs/gpu/src/device.cpp`, `libs/gpu/tests/test_presenter.cpp` |
 | M2-46 | View menu: orbit, walk, plan and wall elevation | ui | feature | S | agent | M2-14, M2-18, M1-27 | `libs/ui/src/features/view_menu.cpp`, `libs/ui/tests/test_view_menu_ui.cpp` |
 | M2-47 | The import dialog's sharp distance and shrink note | ui | feature | S | agent | M2-11, M2-40 | `libs/ui/src/features/import_dialog.cpp`, `libs/ui/tests/test_import_resolution_ui.cpp`, `docs/product/screens/m2-import.png` |
-| M2-48 | Save and open .curation files, Save As and recent files | ui | feature | S | agent | M2-21, M1-27 | `libs/ui/src/features/file_menu.cpp`, `libs/ui/tests/test_file_menu_ui.cpp` |
+| M2-48 | Save and open .curation files, Save As and recent files | ui | feature | S | agent | M2-21, M1-27, M2-54 | `libs/ui/src/features/file_menu.cpp`, `libs/ui/tests/test_file_menu_ui.cpp` |
 | M2-49 | curation --screenshot says when no frame was drawn | ui | chore | S | agent | M1-31, M1-27 | `apps/curation/main.cpp`, `.claude/agents/ux-reviewer.md` |
 | M2-50 | The app preset's C compiler follows the C++ compiler | build | chore | S | agent | M1-26 | `cmake/CsQt.cmake` |
+| M2-51 | perf-compare: no pass when nothing was checked, no fail on noise | build | bug | S | agent | M1-33 | `scripts/perf-compare.py`, `scripts/tests/test_perf_compare.py`, `.claude/skills/perf-check/SKILL.md` |
+| M2-53 | UTF-8 paths on Windows, checked writes, EXR channels counted first | core | bug | S | agent | M1-50, M2-06 | `libs/core/include/cs/core/path_text.hpp`, `libs/core/src/path_text.cpp`, `libs/core/src/image_io.cpp`, `libs/core/src/image.cpp`, `libs/core/tests/test_path_text.cpp`, `libs/core/tests/test_image_io.cpp`, `libs/core/tests/test_image.cpp`, `libs/core/tests/test_photometry.cpp`, `libs/core/tests/data/`, `libs/doc/src/project_io.cpp`, `libs/doc/tests/test_project_paths.cpp`, `libs/assets/src/project_assets.cpp`, `libs/ui/src/project_assets_copy.cpp` |
+| M2-54 | The File menu shows file text as plain text and catches every error | ui | bug | S | agent | M1-50 | `libs/ui/src/message_box.hpp`, `libs/ui/src/message_box.cpp`, `libs/ui/src/features/file_menu.cpp`, `libs/ui/tests/test_file_menu.cpp`, `libs/ui/tests/ui_test.hpp` |
+| M2-55 | cs-render reports lux without a viewpoint; a missing golden can fail | engine | bug | S | agent | M1-31 | `apps/cs-render/main.cpp`, `apps/cs-render/common.cpp`, `apps/cs-render/common.hpp`, `apps/cs-render/golden.cpp`, `apps/cs-render/golden.hpp`, `apps/cs-render/checks.cmake`, `tests/golden/README.md`, `tests/golden/runner_checks.cmake` |
+| M2-57 | Check SPDX lines, include rules and module edges; pin ci.yml's actions | build | chore | M | agent | M2-51, M1-51, M1-50 | `scripts/check-conventions.py`, `scripts/tests/test_check_conventions.py`, `scripts/tests/test_format.py`, `scripts/check-dependencies.py`, `scripts/fetch-samples.py`, `scripts/format.py`, `scripts/github-bootstrap.py`, `scripts/ready-tasks.py`, `scripts/tests/test_check_dependencies.py`, `scripts/tests/test_fetch_samples.py`, `scripts/tests/test_github_bootstrap.py`, `scripts/tests/test_ready_tasks.py`, `.github/workflows/ci.yml`, `cmake/CsOptions.cmake`, `.claude/settings.json` |
+| M2-58 | AGENTS.md, the README and three ADRs say what is true | build | docs | S | agent | M1-31, M1-39, M1-40 | `AGENTS.md`, `README.md`, `docs/adr/0001-engine.md`, `docs/adr/0007-project-files-undo-exports.md`, `docs/adr/0010-gpu-tests-in-ci.md`, `docs/dependencies.md`, `CLAUDE.md` |
+| M2-52 | Compile keeps positions within 1 km and light values within range | world | bug | S | agent | M1-50, M1-42 | `libs/world/include/cs/world/compile.hpp`, `libs/world/src/compile.cpp`, `libs/world/tests/test_problems.cpp`, `libs/world/tests/test_extent.cpp`, `libs/light/include/cs/light/distribution.hpp`, `libs/light/src/generic_spot.cpp`, `libs/light/tests/test_generic_spot.cpp` |
+| M2-56 | gpu::Scene keeps texture indices in step and is tested with several | gpu | bug | S | agent | M1-31 | `libs/gpu/src/scene.cpp`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/gpu/include/cs/gpu/offscreen.hpp`, `libs/gpu/tests/test_scene_textures.cpp`, `tests/integration/test_standard_vs_engine.cpp` |
+| M2-59 | Fuzz every parser in CI, with seed corpora and two new targets | ci | chore | M | agent | M1-40, M1-52, M2-58 | `cmake/CsModule.cmake`, `CMakePresets.json`, `.github/workflows/fuzz.yml`, `libs/core/fuzz/corpus/`, `libs/editor/fuzz/title_from_file_name.cpp`, `libs/editor/fuzz/corpus/`, `libs/ui/src/sample_manifest.hpp`, `libs/ui/src/sample_manifest.cpp`, `libs/ui/src/features/sample_paintings.cpp`, `libs/ui/fuzz/read_sample_manifest.cpp`, `libs/ui/fuzz/corpus/`, `libs/ui/tests/test_sample_manifest.cpp`, `docs/dependencies.md` |
+| M2-60 | Apply ADR 0003's albedo range, 0.02 to 0.90, to paintings' images | assets | bug | S | agent | M1-31, M1-42, M2-08, M2-43, M2-40, M2-62 | `libs/assets/include/cs/assets/texture.hpp`, `libs/assets/src/texture.cpp`, `libs/assets/tests/test_texture.cpp`, `libs/engine/include/cs/engine/textures.hpp`, `libs/material/include/cs/material/painting_material.hpp`, `libs/material/include/cs/material/brdf.hpp`, `tests/golden/skeleton-path/`, `tests/golden/skeleton-standard/`, `tests/integration/test_skeleton_work_lux.cpp` |
+| **M2-61** | gpu::Scene streams textures through a bounded staging ring | gpu | feature | M | agent | M2-56, M2-44 | `libs/gpu/include/cs/gpu/scene.hpp`, `libs/gpu/src/scene.cpp`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/tests/test_scene_streaming.cpp` |
+| M2-62 | The engine keeps one capped texture level per painting | engine | feature | S | agent | M2-40, M2-55 | `libs/engine/include/cs/engine/textures.hpp`, `libs/engine/src/textures.cpp`, `libs/engine/tests/test_textures.cpp`, `apps/cs-render/main.cpp` |
 
 ### Task graph
 
@@ -562,6 +574,18 @@ graph LR
     M2_45["M2-45 Present fences, and the presente..."]
     M2_49["M2-49 curation --screenshot says when ..."]
     M2_50["M2-50 The app preset's C compiler foll..."]
+    M2_51["M2-51 perf-compare: no pass when nothi..."]
+    M2_53["M2-53 UTF-8 paths on Windows, checked ..."]
+    M2_54["M2-54 The File menu shows file text as..."]
+    M2_55["M2-55 cs-render reports lux without a ..."]
+    M2_57["M2-57 Check SPDX lines, include rules ..."]
+    M2_58["M2-58 AGENTS.md, the README and three ..."]
+    M2_52["M2-52 Compile keeps positions within 1..."]
+    M2_56["M2-56 gpu::Scene keeps texture indices..."]
+    M2_59["M2-59 Fuzz every parser in CI, with se..."]
+    M2_60["M2-60 Apply ADR 0003's albedo range, 0..."]
+    M2_61["M2-61 gpu::Scene streams textures thro..."]
+    M2_62["M2-62 The engine keeps one capped text..."]
   end
   M2_06 --> M2_03
   M2_02 --> M2_04
@@ -594,6 +618,8 @@ graph LR
   M2_41 --> M2_25
   M2_48 --> M2_25
   M2_26 --> M2_27
+  M2_56 --> M2_27
+  M2_61 --> M2_27
   M2_24 --> M2_28
   M2_29 --> M2_28
   M2_08 --> M2_29
@@ -608,6 +634,7 @@ graph LR
   M2_21 --> M2_30
   M2_01 --> M2_31
   M2_06 --> M2_31
+  M2_52 --> M2_31
   M2_09 --> M2_32
   M2_12 --> M2_33
   M2_10 --> M2_33
@@ -623,18 +650,32 @@ graph LR
   M2_32 --> M2_40
   M2_38 --> M2_41
   M2_06 --> M2_42
+  M2_53 --> M2_42
   M2_26 --> M2_43
   M2_27 --> M2_43
   M2_44 --> M2_43
+  M2_55 --> M2_43
   M2_26 --> M2_44
   M2_14 --> M2_46
   M2_18 --> M2_46
   M2_11 --> M2_47
   M2_40 --> M2_47
   M2_21 --> M2_48
+  M2_54 --> M2_48
+  M2_06 --> M2_53
+  M2_51 --> M2_57
+  M2_58 --> M2_59
+  M2_08 --> M2_60
+  M2_43 --> M2_60
+  M2_40 --> M2_60
+  M2_62 --> M2_60
+  M2_56 --> M2_61
+  M2_44 --> M2_61
+  M2_40 --> M2_62
+  M2_55 --> M2_62
   classDef crit stroke:#b60205,stroke-width:3px
-  class M2_06,M2_31,M2_14,M2_15,M2_16,M2_20,M2_35 crit
-  linkStyle 14,15,17,20,44,50 stroke:#b60205,stroke-width:3px
+  class M2_26,M2_44,M2_61,M2_27,M2_29,M2_28,M2_37 crit
+  linkStyle 32,34,36,57,68,83 stroke:#b60205,stroke-width:3px
 ```
 
 Within M2 the longest chain runs from the frame and finish library through walls in the render
@@ -647,15 +688,15 @@ assets (M2-09), editor (M2-10 and M2-12 if not already done during M1), gpu (M2-
 | Lane | Tasks, in order |
 | --- | --- |
 | geom | M2-01; M2-05 → M2-07 |
-| doc | M2-06 → M2-22 → M2-38; M2-21 → M2-23 |
-| assets | M2-09 → M2-32 → M2-40 |
-| world | M2-31 → M2-08 → M2-24 |
+| doc | M2-06 → M2-53 → M2-42 → M2-22 → M2-38; M2-21 → M2-23 |
+| assets | M2-09 → M2-32 → M2-40; M2-60 after M2-43 |
+| world | M2-52 (after M1-42) → M2-31 → M2-08 → M2-24 |
 | editor | M2-10, M2-12 → M2-33; M2-14 → M2-15 → M2-16 → M2-17; M2-02, M2-03, M2-18; M2-30 last |
-| gpu | M2-19; M2-26 → M2-27 → M2-36; M2-39 (after M1-27) |
-| engine | M2-28 after M2-29 |
-| ui | M2-49 (ready now); M2-48 → M2-25; M2-46 → M2-20 → M2-35; M2-11 → M2-47, M2-13 → M2-37; M2-04 → M2-34 |
-| ci | M2-29 |
-| build | M2-50 (ready now) |
+| gpu | M2-56 (ready now); M2-19; M2-26 → M2-44 → M2-61 → M2-27 → M2-36; M2-39 (after M1-27) |
+| engine | M2-55 (ready now) → M2-62 (after M2-40); M2-28 after M2-29 |
+| ui | M2-54 (ready now), M2-49 (ready now); M2-48 → M2-25; M2-46 → M2-20 → M2-35; M2-11 → M2-47, M2-13 → M2-37; M2-04 → M2-34 |
+| ci | M2-29; M2-59 after M1-40, M1-52 and M2-58 |
+| build | M2-51 (ready now) → M2-57 (after M1-51); M2-50 (ready now); M2-58 after M1-39 and M1-40 |
 
 The groom of 25 November 2026 split three of the app's tasks, because M1-26 and M1-27 had each
 changed four to six times the 400 lines of non-test code a task should have, and these were cut
@@ -668,6 +709,14 @@ The groom of 30 November 2026 added two chores filed by hand from M1-31's review
 under E2.6 with M2's other follow-ups: M2-49 makes `curation --screenshot` fail when no frame
 was drawn, and M2-50 lets the app preset follow the C++ compiler for its C code. M2-37 now waits
 for M1-52, which edits the lux panel's empty state.
+
+The review of 1 December 2026 added twelve tasks under E2.6; its triage is in the pull request
+that added them. Eight are fixes, labelled priority:high and ordered before the open tasks that share their files: M2-51 (perf-compare), M2-52 (positions
+and light values within range), M2-53 (Windows paths, checked writes, EXR channels), M2-54 (the
+File menu), M2-55 (cs-render's lux report), M2-56 (gpu::Scene's textures), M2-57 (checks for
+the written rules) and M2-58 (AGENTS.md, the README and three ADRs). M2-59 fuzzes every parser in
+CI, M2-60 applies ADR 0003's albedo range, and M2-61 and M2-62 bound texture memory in the GPU
+scene and the engine, so that gallery-50 fits M2's memory criterion.
 
 ## M3 Light it right
 
@@ -698,6 +747,20 @@ probes for frames and works (M3-02, before E3.3); which CIE 171 test cases can b
 checked against Radiance (M3-03). **Owner:** apply for free open-source code signing
 (ADR 0009).
 
+**Notes for the decomposition** (review of 1 December 2026, with the physics and GPU reviewers):
+- E3.1: the light module owns tabulation. IES (C, γ) data is neither monotonic nor symmetric
+  about the axis, so the Standard tier's bisection for the cut-off and its one-dimensional table
+  (standard_tier.cpp) stop working; the GPU uploads the grid and interpolation the engine uses,
+  tested to 0.5% at random directions and 1% in total lumens. GenericSpot exposes its cut-off.
+- E3.2: glazing's thin-dielectric transmittance (0.92 at normal incidence, 0.84 at 60° for
+  n = 1.52) applies to direct light and to rays through the pane, replacing M2-08's 'not
+  counted'; test: a point light at 60° on a glazed sensor gives E = I · 0.5 / d² · 0.8435
+  within 1%.
+- E3.3: chart generation for frames and works only if M3-02 picks lightmaps.
+- E3.4: lux sensors and probes enter `world::World`, so the sensor task touches libs/world.
+- standard_tier.cpp (752 lines) loses its light table to E3.1 and its pipelines to M2-44;
+  split what is left by pass.
+
 ### Spikes filed
 
 | ID | Title | Area | Type | Size | Owner | Blocked by | Touches |
@@ -714,10 +777,10 @@ documents and builds that install without administrator rights. Tagged v0.1.0.
 | Epic | Goal |
 | --- | --- |
 | E4.1 Catalogue pipeline | `tools/catalogue/`: selection, source adapters for the Met, Cleveland and NGA, the rights check, dimension checks, KTX2, manifest; the 40-work starter set |
-| E4.2 Catalogue in the app | Browser with search and filters, hanging from the catalogue, downloads with hash checks, credit lines |
+| E4.2 Catalogue in the app | Browser with search and filters, hanging from the catalogue, downloads with hash checks, credit lines, reading KTX2 and transcoding to BC7 in `assets` (ADR 0004) |
 | E4.3 Installation documents | Hanging list (CSV, PDF), wall elevations and floor plan (PDF, SVG), lighting schedule (CSV), still export |
 | E4.4 Builds curators can run | Portable Windows zip and Linux AppImage from tags, licences, starter set, a sample project, crash logs |
-| E4.5 Alpha readiness | Preferences, the startup benchmark, budgets met on the 780M and an Iris Xe laptop, a real-gallery lux comparison, fixes from the M2 sessions |
+| E4.5 Alpha readiness | Preferences, the startup benchmark, budgets met on the 780M and an Iris Xe laptop, a real-gallery lux comparison, fixes from the M2 sessions, relative mouse on every platform with a drag-to-look fallback (ADR 0011, point 9), the tape measure and dimension tool (ADR 0006), project variants by duplication (journey J5) |
 
 **Exit criteria (to be refined):** all 40 starter works pass the rights and dimension checks;
 export golden files (SVG compared as text, PDF by page renders) for `gallery-50`; the packaged
@@ -753,7 +816,8 @@ exhibits), E6.3 Daylight, E6.4 Walkthroughs and glTF export, E6.5 Catalogue 1.0 
 E6.6 Labels and wall texts, E6.7 Release 1.0.
 
 **Spikes:** virtual texturing (software page tables against sparse residency); macOS
-feasibility (MoltenVK or KosmicKrisp, Qt, ray tracing).
+feasibility (MoltenVK or KosmicKrisp, Qt, ray tracing); an MP4 encoder whose licence
+docs/dependencies.md allows, for walkthrough video (ADR 0007; x264 is GPL).
 
 ## Every budget has a benchmark
 
@@ -849,6 +913,17 @@ tasks one week, 6 the next) and for M tasks that keep running at about twice the
 keeps 4 December: seven tasks are left, all S except M1-28, and the only chain is M1-39 → M1-51,
 though at last week's rate it would end about 9 December. If the two weeks to 13 December close
 fewer than 20 tasks, the next groom moves M2 into February and M3 to M6 with it.
+
+**Re-estimated on 2 December 2026 (review of 1 December).** M1-28 merged on 2 December; six M1
+tasks are left, all S, and only M1-39 → M1-51 delivers an exit criterion (11). At last week's
+rate they end about 9 December, so M1 moves to 11 December. The review adds twelve tasks to M2
+(M2-51 to M2-62, eight of them S), which makes 62, 68 with M1's six; at the last two weeks' 11.5 a
+week about 35 close before the break and the rest by late January, so M2 moves to 29 January
+and M3 to M6 by two weeks. The fix tasks M2-51 to M2-58 go first: each is S except M2-57. The
+check of 13 December still holds: fewer than 20 tasks closed in the two weeks moves M2 into
+February. **Owner activities, dated:** send the IES requests M3-01 drafts by 18 December (they
+take weeks to answer, so M3-01 is dispatched now, before M3); apply for SignPath code signing
+(ADR 0009) by 18 December; the curator call after M1 in the week of 14 December.
 
 ## Progress
 
