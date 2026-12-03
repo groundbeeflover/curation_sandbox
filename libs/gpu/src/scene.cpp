@@ -320,7 +320,6 @@ Scene::Scene(const Device& device, const world::World& world, const TextureLoade
     // Materials, and the textures they name: each asset loaded once, or reported once.
     // By (sha256, extension), as the engine keeps them: two refused names that join to the same
     // "<sha256>.<extension>" are still two assets, reported twice.
-    const std::optional<VkImageFormatProperties> limits = texture_limits(device.physical_device());
     // Room for every asset the materials name, made before any is added, so that adding one cannot
     // throw: textures_ and pending stay in step (record_upload reads pending[t] for every
     // texture t), and a material is given an index only once both hold its texture.
@@ -329,6 +328,9 @@ Scene::Scene(const Device& device, const world::World& world, const TextureLoade
             const auto* painting = std::get_if<world::PaintingSurface>(&material);
             return painting != nullptr && painting->image;
         }));
+    // Asked once, and only when some painting has an image.
+    const std::optional<VkImageFormatProperties> limits =
+        most_textures > 0 ? texture_limits(device.physical_device()) : std::nullopt;
     std::vector<PendingTexture> pending; // parallel to textures_
     textures_.reserve(most_textures);
     pending.reserve(most_textures);
