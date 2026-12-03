@@ -37,8 +37,13 @@ tier:
 
 Add the other measurements as they exist: `--lux` (lux on every work after an edit), `--bake`
 (indirect light after an edit), `--still` (1080p and 4K stills). Run each frame-time benchmark
-twice and keep the better run if they differ by more than 5%: the first run sometimes pays for
-shader and texture caches.
+three times, with `--out build/bench/<scene>-<tier>-1.json`, `-2` and `-3`, and keep the median
+run, the one whose `frame_time_p95_s` is in the middle, as `build/bench/<scene>-<tier>.json`.
+Compare that run, and record it as the new baseline with `--update-baseline`, and say in the
+report that it is the median of three. Not the best run: the tails of a short frame vary from run
+to run (on the 780M the p95 of an empty room by 22% and the p99 by 39%, M1-28), and a baseline at
+the good end of that range fails unchanged builds. The median also leaves out a first run that
+sometimes pays for shader and texture caches.
 
 ## 3. Compare
 
@@ -46,9 +51,20 @@ shader and texture caches.
 python3 scripts/perf-compare.py build/bench/<scene>-<tier>.json --budgets bench/budgets.json --baseline bench/baselines/<machine>/<scene>-<tier>.json --milestone <current milestone>
 ```
 
-The script exits 1 if a budget already enforced at the current milestone is exceeded (each budget's
-`enforced_from` says when it starts to count), or a metric is more than 10% worse than the
-baseline. Budgets not enforced yet are still reported, so the gap is visible.
+The script exits:
+
+- **0**: something was checked and nothing failed.
+- **1**: a budget already enforced at the current milestone is exceeded (each budget's
+  `enforced_from` says when it starts to count), or a metric is a regression against the baseline:
+  more than 10% worse and also worse by more than a floor, 0.25 ms for a time under 10 ms
+  (2.5% above) and 16 MiB for memory. The verdict column names the rule that failed. Budgets not
+  enforced yet are still reported, so the gap is visible.
+- **2**: an input it cannot use (a file that is not a result, a baseline for other conditions).
+- **3**: nothing was checked. No budget applies to the run (budgets name a scene, a tier, hardware
+  and often a size) and there is no baseline value to compare with. This is not a pass: report it
+  as "not checked", and say which of scene, tier, machine and size no budget matches. On a
+  machine's first run, record the baseline (with the owner's agreement, section 1) so that the
+  next run has something to be judged by.
 
 ## 4. Report
 
@@ -59,4 +75,5 @@ One table per scene: metric, budget, baseline, now, change, verdict. Under it:
   or by the machine (a driver update, thermal throttling);
 - for a pull request, the table as it should be pasted into the "How it was verified" section.
 
-With `--update-baseline`, write the new numbers to the baseline file and say which changed.
+With `--update-baseline`, write the median run's numbers to the baseline file and say which changed.
+If the run exited 3, say that nothing was checked, not that it passed.

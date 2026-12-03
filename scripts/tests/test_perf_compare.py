@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Tests for scripts/perf-compare.py. Run: python3 -m unittest discover -s scripts/tests"""
 
 import contextlib
@@ -182,10 +183,12 @@ class Verdicts(unittest.TestCase):
                 self.assertEqual(code, 2, out)
                 self.assertIn("radeon-780m/empty-room-standard.json", out)
 
-    def test_a_baseline_of_zero_fails_on_any_growth_and_says_so(self):
+    def test_a_baseline_of_zero_fails_on_growth_past_the_floor_and_says_new(self):
         code, out = self.run(baseline=with_metrics(RESULT, gpu_memory_bytes=0))
         self.assertEqual(code, 1, out)
-        self.assertEqual(row(out, "gpu_memory_bytes")[0][2:5], ["0.0 MB", "400.0 MB", "-"])
+        cells = row(out, "gpu_memory_bytes")[0]
+        self.assertEqual(cells[2:5], ["0.0 MB", "400.0 MB", "new"])
+        self.assertIn("FAIL: more than 16 MiB above the baseline of 0", cells[5])
         self.assertIn("gpu_memory_bytes 400.0 MB against 0.0 MB in the baseline", out)
 
     def test_no_baseline_argument_compares_only_with_the_budgets(self):
@@ -249,11 +252,201 @@ class WhichBudgetsApply(unittest.TestCase):
         # The gallery-50 budget of 1 ms would fail every run here.
         code, out = self.run()
         self.assertEqual(code, 0, out)
+        # No budget names the raytraced tier of empty-room either: nothing is checked.
         raytraced = copy.deepcopy(RESULT)
         raytraced["tier"] = "raytraced"
         code, out = self.run(raytraced)
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 3, out)
         self.assertEqual(row(out, "frame_time_p95_s")[0][1], "-")
+
+
+class NothingChecked(unittest.TestCase):
+    """A run that no budget applies to, with no baseline to compare with, passes nothing: exit 3."""
+
+    def setUp(self):
+        self.run = Run(self)
+
+    def assert_nothing_checked(self, out):
+        self.assertIn("nothing was checked", out)
+        self.assertNotIn("pass:", out)
+        self.assertNotIn("FAIL", out)
+
+    def test_no_applicable_budget_and_no_baseline_exits_3(self):
+        raytraced = dict(copy.deepcopy(RESULT), tier="raytraced")
+        code, out = self.run(raytraced)
+        self.assertEqual(code, 3, out)
+        self.assert_nothing_checked(out)
+        # The table is still printed, so the reader sees what was measured.
+        self.assertEqual(row(out, "frame_time_p95_s")[0][1:6], ["-", "-", "5.00 ms", "-", "-"])
+
+    def test_a_size_that_differs_from_the_budgets_exits_3(self):
+        sized_only = {"budgets": [BUDGETS["budgets"][0]]}  # frame_time_p95_s at 1920x1080
+        for size in ([320, 180], [1920, 1081]):
+            with self.subTest(size=size):
+                code, out = self.run(dict(copy.deepcopy(RESULT), size=size), sized_only)
+                self.assertEqual(code, 3, out)
+                self.assert_nothing_checked(out)
+        code, out = self.run(RESULT, sized_only)
+        self.assertEqual(code, 0, out)
+        self.assertIn("pass", row(out, "frame_time_p95_s")[0][5])
+
+    def test_a_machine_that_no_budget_names_exits_3(self):
+        sized_only = {"budgets": [BUDGETS["budgets"][0]]}  # on radeon-780m only
+        code, out = self.run(dict(copy.deepcopy(RESULT), machine="iris-xe"), sized_only)
+        self.assertEqual(code, 3, out)
+
+    def test_an_empty_list_of_budgets_exits_3(self):
+        code, out = self.run(RESULT, {"budgets": []})
+        self.assertEqual(code, 3, out)
+
+    def test_a_budget_for_a_metric_the_run_did_not_measure_checks_nothing(self):
+        # Only the lux budget applies, and lux comes from a run of its own.
+        lux_only = {"budgets": [BUDGETS["budgets"][2]]}
+        code, out = self.run(RESULT, lux_only)
+        self.assertEqual(code, 3, out)
+        self.assertEqual(row(out, "lux_refresh_time_s")[0][5], "not measured")
+
+    def test_a_first_run_with_no_baseline_file_and_no_budget_exits_3(self):
+        raytraced = dict(copy.deepcopy(RESULT), tier="raytraced")
+        missing = self.run.dir / "radeon-780m" / "empty-room-raytraced.json"
+        code, out = self.run(raytraced, baseline_path=missing)
+        self.assertEqual(code, 3, out)
+        self.assert_nothing_checked(out)
+
+    def test_a_baseline_without_a_budget_compares_with_the_baseline_as_before(self):
+        raytraced = dict(copy.deepcopy(RESULT), tier="raytraced")
+        code, out = self.run(raytraced, baseline=raytraced)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(row(out, "frame_time_p95_s")[0][1:6],
+                         ["-", "5.00 ms", "5.00 ms", "+0.0%", "pass"])
+        self.assertIn("pass:", out)
+        slower = with_metrics(raytraced, frame_time_p95_s=0.0061)
+        code, out = self.run(slower, baseline=raytraced)
+        self.assertEqual(code, 1, out)
+
+    def test_a_baseline_that_shares_no_metric_with_the_run_checks_nothing(self):
+        raytraced = dict(copy.deepcopy(RESULT), tier="raytraced")
+        other = dict(copy.deepcopy(raytraced), metrics={"still_4k_time_s": 100.0})
+        code, out = self.run(raytraced, baseline=other)
+        self.assertEqual(code, 3, out)
+
+
+class NoiseFloor(unittest.TestCase):
+    """A regression must be more than 10% worse and also worse by more than a floor.
+
+    The floors come from M1-28's nine runs of one build: a 1 ms frame's p95 and p99 moved by
+    0.1 to 0.4 ms between runs, 22% and 39%."""
+
+    def setUp(self):
+        self.run = Run(self)
+
+    def test_the_floors_are_the_issues_figures(self):
+        self.assertEqual(perf.TIME_FLOOR_S, 0.25e-3)
+        self.assertEqual(perf.TIME_FLOOR_SHARE, 0.025)
+        self.assertEqual(perf.MEMORY_FLOOR_BYTES, 16 * 2**20)
+        self.assertEqual(perf.floor("frame_time_p95_s", 0.001), 0.25e-3)
+        self.assertEqual(perf.floor("load_time_s", 0.0099), 0.25e-3)
+        self.assertEqual(perf.floor("gpu_time_p99_s", 0.0), 0.25e-3)
+        # Above 10 ms the floor is 2.5% of the value (both rules agree at 10 ms).
+        self.assertAlmostEqual(perf.floor("frame_time_p95_s", 0.010), 0.25e-3)
+        self.assertAlmostEqual(perf.floor("still_1080p_time_s", 40.0), 1.0)
+        self.assertEqual(perf.floor("gpu_memory_bytes", 4e9), 16 * 2**20)
+        self.assertEqual(perf.floor("process_memory_bytes", 0), 16 * 2**20)
+
+    def test_10_percent_worse_but_0_1_ms_passes_and_says_why(self):
+        before = with_metrics(RESULT, frame_time_p95_s=0.0009)
+        now = with_metrics(RESULT, frame_time_p95_s=0.0010)  # +11.1%, 0.1 ms
+        code, out = self.run(now, baseline=before)
+        self.assertEqual(code, 0, out)
+        cells = row(out, "frame_time_p95_s")[0]
+        self.assertEqual(cells[4], "+11.1%")
+        self.assertNotIn("FAIL", cells[5])
+        self.assertIn("within the 0.25 ms floor", cells[5])
+
+    def test_0_5_ms_worse_on_1_ms_fails_and_names_both_rules(self):
+        before = with_metrics(RESULT, frame_time_p95_s=0.0010)
+        now = with_metrics(RESULT, frame_time_p95_s=0.0015)
+        code, out = self.run(now, baseline=before)
+        self.assertEqual(code, 1, out)
+        verdict = row(out, "frame_time_p95_s")[0][5]
+        self.assertIn("FAIL: more than 10% and 0.25 ms worse than the baseline", verdict)
+        self.assertIn("frame_time_p95_s 1.50 ms against 1.00 ms in the baseline", out)
+
+    def test_a_big_change_in_percent_but_under_the_floor_in_time_passes(self):
+        # Two of M1-28's pairs: 0.916 to 1.116 ms is +22% but 0.2 ms, under the floor; 0.988 to
+        # 1.375 ms is +39% and 0.39 ms, over it (a real change, whatever the noise).
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.001116),
+                             baseline=with_metrics(RESULT, frame_time_p95_s=0.000916))
+        self.assertEqual(code, 0, out)
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.001375),
+                             baseline=with_metrics(RESULT, frame_time_p95_s=0.000988))
+        self.assertEqual(code, 1, out)
+
+    def test_over_the_floor_but_within_10_percent_passes(self):
+        # 0.5 ms worse on 8 ms is +6.25%: the 10% rule is the one that holds.
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.0075),
+                             baseline=with_metrics(RESULT, frame_time_p95_s=0.0070))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("floor", row(out, "frame_time_p95_s")[0][5])
+
+    def test_seconds_over_10_ms_use_the_percentage_rule(self):
+        before = with_metrics(RESULT, load_time_s=0.5)
+        code, out = self.run(with_metrics(RESULT, load_time_s=0.54), baseline=before)
+        self.assertEqual(code, 0, out)
+        code, out = self.run(with_metrics(RESULT, load_time_s=0.56), baseline=before)
+        self.assertEqual(code, 1, out)
+        self.assertIn("more than 10% and 12.50 ms worse than the baseline",
+                      row(out, "load_time_s")[0][5])
+
+    def test_memory_needs_16_mib_as_well(self):
+        before = with_metrics(RESULT, gpu_memory_bytes=100e6)
+        code, out = self.run(with_metrics(RESULT, gpu_memory_bytes=112e6), baseline=before)
+        self.assertEqual(code, 0, out)  # +12%, but 12 MB is under 16 MiB (16.8 MB)
+        self.assertIn("within the 16 MiB floor", row(out, "gpu_memory_bytes")[0][5])
+        code, out = self.run(with_metrics(RESULT, gpu_memory_bytes=120e6), baseline=before)
+        self.assertEqual(code, 1, out)  # +20%, 20 MB
+        self.assertIn("FAIL: more than 10% and 16 MiB worse than the baseline",
+                      row(out, "gpu_memory_bytes")[0][5])
+
+    def test_a_budget_still_fails_whatever_the_floor_says(self):
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.0081),
+                             baseline=with_metrics(RESULT, frame_time_p95_s=0.0080))
+        self.assertEqual(code, 1, out)
+        self.assertIn("over budget", row(out, "frame_time_p95_s")[0][5])
+
+    def test_an_improvement_is_never_a_regression(self):
+        code, out = self.run(with_metrics(RESULT, frame_time_p95_s=0.0001),
+                             baseline=with_metrics(RESULT, frame_time_p95_s=0.0020))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(row(out, "frame_time_p95_s")[0][5], "pass")
+
+    def test_a_zero_baseline_is_compared_by_the_floor_alone(self):
+        # Time: 0.25 ms. A percentage of 0 is undefined, so the change column says "new".
+        before = with_metrics(RESULT, gpu_time_p95_s=0)
+        code, out = self.run(with_metrics(RESULT, gpu_time_p95_s=0.0001), baseline=before)
+        self.assertEqual(code, 0, out)
+        cells = row(out, "gpu_time_p95_s")[0]
+        self.assertEqual(cells[2:5], ["0.00 ms", "0.10 ms", "new"])
+        self.assertIn("within the 0.25 ms floor", cells[5])
+        code, out = self.run(with_metrics(RESULT, gpu_time_p95_s=0.0003), baseline=before)
+        self.assertEqual(code, 1, out)
+        cells = row(out, "gpu_time_p95_s")[0]
+        self.assertEqual(cells[4], "new")
+        self.assertIn("FAIL: more than 0.25 ms above the baseline of 0", cells[5])
+        # Memory: 16 MiB.
+        before = with_metrics(RESULT, gpu_memory_bytes=0)
+        code, out = self.run(with_metrics(RESULT, gpu_memory_bytes=10e6), baseline=before)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(row(out, "gpu_memory_bytes")[0][4], "new")
+        code, out = self.run(with_metrics(RESULT, gpu_memory_bytes=20e6), baseline=before)
+        self.assertEqual(code, 1, out)
+
+    def test_zero_against_zero_is_no_change(self):
+        zero = with_metrics(RESULT, gpu_time_p95_s=0)
+        code, out = self.run(zero, baseline=zero)
+        self.assertEqual(code, 0, out)
+        cells = row(out, "gpu_time_p95_s")[0]
+        self.assertEqual(cells[4:6], ["+0.0%", "pass"])
 
 
 class BadInput(unittest.TestCase):
@@ -376,6 +569,19 @@ class CommandLine(unittest.TestCase):
         for word in ("--budgets", "--baseline", "--milestone", '"schema": 1', '"metrics"',
                      *perf.METRICS):
             self.assertIn(word, done.stdout)
+
+    def test_help_names_every_exit_code(self):
+        done = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True,
+                              text=True, check=False)
+        for code in ("Exits 1", "Exits 2", "Exits 3", "nothing was checked"):
+            self.assertIn(code, done.stdout)
+
+    def test_both_python_files_carry_the_spdx_line(self):
+        line = "# SPDX-License-Identifier: Apache-2.0"
+        script = SCRIPT.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(script[0], "#!/usr/bin/env python3")
+        self.assertEqual(script[1], line)  # after the shebang
+        self.assertEqual(Path(__file__).read_text(encoding="utf-8").splitlines()[0], line)
 
 
 if __name__ == "__main__":
