@@ -9,9 +9,11 @@
 // sRGB) and <prefix>.lux.json (per exhibit, the lux on its 5 x 5 grid, engine::work_lux_grid).
 // The image is the first viewpoint's, path traced by the engine on the CPU (--tier path, the
 // default) or drawn by the Standard tier on the GPU (--tier standard: one frame, offscreen, so
-// --spp is the path tier's alone). The lux always comes from the engine, never from pixels.
-// Everything is seeded: the same command gives the same files whatever the machine's thread
-// count.
+// --spp is the path tier's alone). A project with no viewpoint, as every project made in the app
+// is until one is added, gets the lux report alone. The lux always comes from the engine, never
+// from pixels, and its meter has its own seed, --lux-seed, 1 by default as in the app's lux panel;
+// --seed is the image's. Everything is seeded: the same command gives the same files whatever the
+// machine's thread count, apart from the report's "threads".
 //
 //   cs-render golden <test-folder> [--update]
 //
@@ -38,7 +40,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -50,6 +54,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace {
 
@@ -60,18 +65,19 @@ using nlohmann::json;
 constexpr std::string_view usage =
     "usage: cs-render <project-folder> --out <prefix> [--tier path|standard] [--size 256x144]\n"
     "                 [--spp 64] [--seed 1] [--direct-only] [--lux-samples 1024]\n"
-    "                 [--threads <n>]\n"
+    "                 [--lux-seed 1] [--threads <n>]\n"
     "       cs-render golden <test-folder> [--update] [--out <folder>] [--threads <n>]\n"
     "       cs-render --device-report\n"
     "\n"
     "Writes <prefix>.exr (linear nits), <prefix>.png (EV100 exposure, PBR Neutral, sRGB) and\n"
-    "<prefix>.lux.json (the lux on every exhibit, from the engine).\n"
+    "<prefix>.lux.json (the lux on every exhibit, from the engine). A project with no viewpoint\n"
+    "gets the lux report alone.\n"
     "\n"
     "--tier path traces the image on the CPU with --spp samples per pixel; with --direct-only,\n"
     "only the light that reflects once, which the Standard tier evaluates. --tier standard\n"
-    "draws it on the GPU, one frame. --device-report prints the Vulkan device the Standard\n"
-    "tier uses (CS_GPU_DEVICE chooses one). `cs-render golden --help` explains the golden-image\n"
-    "tests.\n";
+    "draws it on the GPU, one frame. --seed seeds the image; --lux-seed and --lux-samples, the\n"
+    "lux meter. --device-report prints the Vulkan device the Standard tier uses (CS_GPU_DEVICE\n"
+    "chooses one). `cs-render golden --help` explains the golden-image tests.\n";
 
 // Bounds on what the command line may ask for.
 constexpr std::uint32_t max_lux_samples = 1u << 24;
@@ -82,7 +88,8 @@ struct Arguments {
     cs_render::Tier tier = cs_render::Tier::path;
     cs_render::ImageSettings image;
     std::uint32_t lux_samples = 1024;
-    unsigned threads = 0; // 0: the machine's
+    std::uint64_t lux_seed = 1; // the app's lux panel's (libs/ui/src/features/lux_panel.cpp)
+    unsigned threads = 0;       // 0: the machine's
 };
 
 Arguments parse_arguments(int argc, char* argv[]) {
@@ -141,6 +148,9 @@ Arguments parse_arguments(int argc, char* argv[]) {
         } else if (arg == "--lux-samples") {
             arguments.lux_samples =
                 parse_number<std::uint32_t>("--lux-samples", value, 2, max_lux_samples);
+        } else if (arg == "--lux-seed") {
+            arguments.lux_seed = parse_number<std::uint64_t>(
+                "--lux-seed", value, 0, std::numeric_limits<std::uint64_t>::max());
         } else if (arg == "--threads") {
             arguments.threads =
                 parse_number<unsigned>("--threads", value, 1, cs_render::max_threads);
@@ -181,6 +191,24 @@ json summary(const cs::engine::LuxSummary& s) {
             {"standardError_lx", s.standard_error}};
 }
 
+// JSON has no NaN or infinity: nlohmann writes them as null, which a reader would take for no
+// reading. So a work's lux is written only when every number of it is finite.
+bool finite(const cs::engine::Estimate& e) {
+    return std::isfinite(e.value) && std::isfinite(e.standard_error);
+}
+
+bool finite(const cs::engine::LuxSummary& s) {
+    return std::isfinite(s.mean) && std::isfinite(s.minimum) && std::isfinite(s.maximum) &&
+           std::isfinite(s.standard_error);
+}
+
+bool finite(const cs::engine::WorkLux& lux) {
+    return finite(lux.direct_lux) && finite(lux.total_lux) &&
+           std::ranges::all_of(lux.points, [](const cs::engine::WorkLuxPoint& point) {
+               return finite(point.reading.direct_lux) && finite(point.reading.total_lux);
+           });
+}
+
 std::string entity_name(const cs::doc::Document& document, const cs::world::Id& id) {
     const cs::doc::Entity* entity = document.find_entity(cs::doc::Uuid(id.bytes()));
     return entity != nullptr ? entity->name : std::string();
@@ -203,6 +231,10 @@ int run(const Arguments& arguments) {
     cs::ThreadPool pool(threads);
     const cs::engine::Scene scene(world);
     const double load_s = seconds_since(start);
+    if (!project.has_viewpoint()) {
+        std::cerr << "cs-render: the project has no viewpoint, so no image: writing the lux report "
+                     "alone\n";
+    }
 
     // The Standard tier draws one frame; the device lives only while it does. A validation
     // message fails the command, as it fails a GPU test (the layer is on in debug builds).
@@ -210,7 +242,10 @@ int run(const Arguments& arguments) {
     const std::uint32_t samples_per_pixel = standard ? 1 : arguments.image.samples_per_pixel;
     std::optional<cs::gpu::DeviceReport> device_report;
     const auto render_start = std::chrono::steady_clock::now();
-    const cs::Image image = [&] {
+    const std::optional<cs::Image> image = [&]() -> std::optional<cs::Image> {
+        if (!project.has_viewpoint()) {
+            return std::nullopt;
+        }
         if (!standard) {
             return cs_render::render_view(project, scene, arguments.image, pool);
         }
@@ -229,12 +264,18 @@ int run(const Arguments& arguments) {
     const auto lux_start = std::chrono::steady_clock::now();
     cs::engine::LuxOptions lux_options;
     lux_options.samples = arguments.lux_samples;
-    lux_options.seed = arguments.image.seed;
+    lux_options.seed = arguments.lux_seed;
     lux_options.pool = &pool;
     lux_options.textures = &project.textures.textures;
     json exhibits = json::array();
     for (const cs::world::Exhibit& exhibit : world.exhibits) {
         const cs::engine::WorkLux lux = cs::engine::work_lux_grid(scene, exhibit, lux_options);
+        const std::string title = work_title(project.document, exhibit.work);
+        if (!finite(lux)) {
+            throw std::runtime_error("the lux on \"" + title + "\" (work " +
+                                     exhibit.work.to_string() +
+                                     ") is not a finite number, so no lux report is written");
+        }
         json points = json::array();
         for (const cs::engine::WorkLuxPoint& point : lux.points) {
             points.push_back({{"face_m", vec(point.face_m)},
@@ -247,7 +288,7 @@ int run(const Arguments& arguments) {
             {{"entity", exhibit.entity.to_string()},
              {"name", entity_name(project.document, exhibit.entity)},
              {"work", exhibit.work.to_string()},
-             {"title", work_title(project.document, exhibit.work)},
+             {"title", title},
              {"visible_m",
               {{"min", vec(exhibit.visible.min_m)}, {"max", vec(exhibit.visible.max_m)}}},
              {"direct", summary(lux.direct_lux)},
@@ -256,8 +297,19 @@ int run(const Arguments& arguments) {
     }
     const double lux_s = seconds_since(lux_start);
 
-    const bool automatic = !project.camera().ev100.has_value();
-    const double ev100 = cs_render::display_ev100(project.camera(), image);
+    json image_report = nullptr; // no viewpoint, no image
+    bool automatic = false;
+    double ev100 = 0.0;
+    if (image) {
+        automatic = !project.camera().ev100.has_value();
+        ev100 = cs_render::display_ev100(project.camera(), *image);
+        image_report = {{"width", arguments.image.width},
+                        {"height", arguments.image.height},
+                        {"samplesPerPixel", samples_per_pixel},
+                        {"directOnly", standard || arguments.image.direct_only},
+                        {"ev100", ev100},
+                        {"automaticExposure", automatic}};
+    }
 
     json problems = json::array();
     for (const cs::world::Problem& problem : world.problems) {
@@ -270,16 +322,12 @@ int run(const Arguments& arguments) {
     json report = {
         {"tier", cs_render::tier_name(arguments.tier)},
         {"seed", arguments.image.seed},
+        {"luxSeed", arguments.lux_seed},
         {"luxSamples", arguments.lux_samples},
         {"luxGrid",
          {{"columns", cs::engine::work_lux_grid_side}, {"rows", cs::engine::work_lux_grid_side}}},
-        {"image",
-         {{"width", arguments.image.width},
-          {"height", arguments.image.height},
-          {"samplesPerPixel", samples_per_pixel},
-          {"directOnly", standard || arguments.image.direct_only},
-          {"ev100", ev100},
-          {"automaticExposure", automatic}}},
+        {"threads", threads},
+        {"image", std::move(image_report)},
         {"exhibits", std::move(exhibits)},
         {"problems", std::move(problems)}};
     if (device_report) {
@@ -295,28 +343,53 @@ int run(const Arguments& arguments) {
     const fs::path exr = with_suffix(arguments.out, ".exr");
     const fs::path png = with_suffix(arguments.out, ".png");
     const fs::path lux_json = with_suffix(arguments.out, ".lux.json");
-    cs::write_exr(image, exr, cs::ExrChannels::float32);
-    cs::write_png(image, png, ev100);
+    if (image) {
+        cs::write_exr(*image, exr, cs::ExrChannels::float32);
+        cs::write_png(*image, png, ev100);
+    } else {
+        // An image an earlier run left here would be taken for this project's. One that cannot be
+        // removed is only a warning: the lux report is what this run is for.
+        for (const fs::path& stale : {exr, png}) {
+            std::error_code error;
+            fs::remove(stale, error);
+            if (error) {
+                std::cerr << "cs-render: warning: cannot remove " << stale.string()
+                          << ", an earlier run's image: " << error.message() << '\n';
+            }
+        }
+    }
     {
         std::ofstream file(lux_json, std::ios::binary | std::ios::trunc);
         // Paths in problem reasons may not be UTF-8; replace such bytes rather than fail.
         file << report.dump(2, ' ', false, json::error_handler_t::replace) << '\n';
+        // Closed before it is checked: the last bytes reach the file only when it is flushed.
+        file.close();
         if (!file) {
             throw std::runtime_error("cannot write " + lux_json.string());
         }
     }
 
-    std::cout << "cs-render: " << arguments.image.width << " x " << arguments.image.height;
-    if (standard) {
-        std::cout << ", Standard tier on " << device_report->name << ", lux on " << threads
+    std::cout << "cs-render: ";
+    if (!image) {
+        std::cout << "no image, lux on " << threads << " threads";
+    } else if (standard) {
+        std::cout << arguments.image.width << " x " << arguments.image.height
+                  << ", Standard tier on " << device_report->name << ", lux on " << threads
                   << " threads";
     } else {
-        std::cout << " at " << samples_per_pixel << " spp on " << threads << " threads";
+        std::cout << arguments.image.width << " x " << arguments.image.height << " at "
+                  << samples_per_pixel << " spp on " << threads << " threads";
     }
-    std::cout << ": load " << load_s << " s, render " << render_s << " s, lux " << lux_s
-              << " s, total " << seconds_since(start) << " s\n"
-              << "  " << exr.string() << "\n  " << png.string() << " (EV100 " << ev100
-              << (automatic ? ", automatic" : "") << ")\n  " << lux_json.string() << '\n';
+    std::cout << ": load " << load_s << " s";
+    if (image) {
+        std::cout << ", render " << render_s << " s";
+    }
+    std::cout << ", lux " << lux_s << " s, total " << seconds_since(start) << " s\n";
+    if (image) {
+        std::cout << "  " << exr.string() << "\n  " << png.string() << " (EV100 " << ev100
+                  << (automatic ? ", automatic" : "") << ")\n";
+    }
+    std::cout << "  " << lux_json.string() << '\n';
     return 0;
 }
 

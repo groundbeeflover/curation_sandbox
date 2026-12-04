@@ -39,9 +39,6 @@ Project load_project(const std::filesystem::path& folder) {
         std::cerr << "cs-render: warning: " << problem.entity.to_string() << ": " << problem.reason
                   << '\n';
     }
-    if (world.cameras.empty()) {
-        throw std::runtime_error("the project has no viewpoint to render from");
-    }
     cs::engine::LoadedTextures textures = cs::engine::load_textures(world, folder / "assets");
     for (const cs::engine::TextureProblem& problem : textures.problems) {
         std::cerr << "cs-render: warning: image " << problem.asset.sha256 << "."

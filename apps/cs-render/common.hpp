@@ -63,13 +63,22 @@ struct Project {
     cs::world::World world;
     cs::engine::LoadedTextures textures;
 
-    // The viewpoint cs-render renders: the first.
-    const cs::world::Camera& camera() const { return world.cameras.front(); }
+    // Whether there is a viewpoint to render. A project made in the app has none until one is
+    // added: it gets a lux report, but no image.
+    bool has_viewpoint() const { return !world.cameras.empty(); }
+
+    // The viewpoint cs-render renders: the first. Throws if there is none.
+    const cs::world::Camera& camera() const {
+        if (!has_viewpoint()) {
+            throw std::runtime_error("the project has no viewpoint to render from");
+        }
+        return world.cameras.front();
+    }
 };
 
 // Loads and compiles the project folder and loads the photographs in its assets/, printing each
 // of the world's and the photographs' problems as a warning on stderr. Throws if the folder cannot
-// be loaded or the project has no viewpoint.
+// be loaded. A project with no viewpoint loads: only rendering it throws (Project::camera).
 Project load_project(const std::filesystem::path& folder);
 
 struct ImageSettings {
@@ -83,6 +92,7 @@ struct ImageSettings {
 };
 
 // The first viewpoint, path traced: linear Rec. 709 radiance in nits. The scene is the project's.
+// Throws if the project has no viewpoint.
 cs::Image render_view(const Project& project, const cs::engine::Scene& scene,
                       const ImageSettings& settings, cs::ThreadPool& pool);
 

@@ -15,7 +15,8 @@
 // and on a failure or a skip for want of a reference the candidate ref.<driver>.exr too. --update
 // writes the render as the new reference instead; without it, nothing in the test folder is ever
 // written. A validation message from the Standard tier's device fails the test, as it fails any
-// GPU test; without a device the test skips, unless CS_REQUIRE_GPU=1 is set.
+// GPU test. Without a device, or without a reference for the driver, the test skips, unless
+// CS_REQUIRE_GPU=1 is set (as in CI), when it fails.
 
 namespace cs_render {
 
@@ -26,7 +27,7 @@ inline constexpr int exit_skip = 77;
 
 // Runs `cs-render golden ...`, where argv[0] is "golden", and returns the exit code: 0 within the
 // tolerances (or the reference updated), 1 outside them or on an error, 2 for a usage error,
-// exit_skip without a reference.
+// exit_skip without a reference (1 under CS_REQUIRE_GPU=1).
 int golden_main(int argc, char* argv[]);
 
 } // namespace cs_render
