@@ -378,3 +378,42 @@ TEST_CASE("equality: lights compare their spots by value, not by address", "[wor
         CHECK_FALSE(with_spot(original, lumens, beam_rad, field_rad * 1.1) == reference);
     }
 }
+
+TEST_CASE("equality: changing any member of a light makes worlds unequal", "[world]") {
+    // Light::operator== is written out (world.hpp), so each member has a section of its own, and
+    // the spot and the luminaire's distribution, which compile makes the same object, are changed
+    // one at a time so that neither comparison hides the other.
+    const World original = compile(skeleton());
+    REQUIRE(original.lights.size() == 1);
+    const auto& spot = *original.lights.front().spot;
+    const World reference =
+        with_spot(original, spot.total_lumens(), spot.beam_angle_rad(), spot.field_angle_rad());
+    World changed = reference;
+    Light& light = changed.lights.front();
+    const glm::dvec3 position_m = light.luminaire.position_m();
+    const glm::dvec3 aim_point_m = position_m + light.luminaire.axis();
+    const auto other_spot = std::make_shared<const cs::light::GenericSpot>(
+        spot.total_lumens() * 0.5, spot.beam_angle_rad(), spot.field_angle_rad());
+
+    SECTION("the entity") {
+        light.entity = id(early_spot_text);
+    }
+    SECTION("the colour temperature") {
+        light.colour_temperature_k += 1.0;
+    }
+    SECTION("the luminaire's position") {
+        light.luminaire =
+            cs::light::Luminaire(position_m + glm::dvec3{0.0, 0.0, -0.01}, aim_point_m, light.spot);
+    }
+    SECTION("the luminaire's aim") {
+        light.luminaire =
+            cs::light::Luminaire(position_m, aim_point_m + glm::dvec3{0.1, 0.0, 0.0}, light.spot);
+    }
+    SECTION("only the spot") {
+        light.spot = other_spot;
+    }
+    SECTION("only the luminaire's distribution") {
+        light.luminaire = cs::light::Luminaire(position_m, aim_point_m, other_spot);
+    }
+    CHECK_FALSE(changed == reference);
+}
