@@ -395,7 +395,7 @@ class Compiler {
     struct FixturePosition {
         glm::dvec3 point_m{0.0};
         bool beyond_track = false; // placed at the end of a track it runs past
-        Reach reach;               // of the point and the wall or track it is on
+        Reach host;                // the wall, track or room it is on, for max_extent_m only
     };
 
     // Where a luminaire's placement puts it; nullopt for placements luminaires cannot have yet
@@ -410,8 +410,7 @@ class Compiler {
             FixturePosition position;
             position.point_m = glm::dvec3(point, track->track->height_m);
             position.beyond_track = !on;
-            position.reach.add(*track->track);
-            position.reach.add(position.point_m);
+            position.host.add(*track->track);
             return position;
         }
         if (const auto* on_ceiling = std::get_if<doc::OnCeiling>(&placement)) {
@@ -424,9 +423,8 @@ class Compiler {
                 glm::dvec3(to_glm(on_ceiling->position_m), room->room->ceiling_height_m);
             // A room out of reach is left out, and so is what is in its ceiling.
             for (const doc::Vec2& p : room->room->outline_m) {
-                position.reach.add(p, room->room->ceiling_height_m);
+                position.host.add(p, room->room->ceiling_height_m);
             }
-            position.reach.add(position.point_m);
             return position;
         }
         if (const auto* on_wall = std::get_if<doc::OnWall>(&placement)) {
@@ -438,11 +436,10 @@ class Compiler {
             // wall that is not finite; one out of reach has no point to give, so that a
             // luminaire aimed at this one is out of reach too.
             FixturePosition position;
-            position.reach.add(*wall->wall);
-            position.point_m = position.reach.beyond()
+            position.host.add(*wall->wall);
+            position.point_m = position.host.beyond()
                                    ? glm::dvec3(std::numeric_limits<double>::quiet_NaN())
                                    : glm::dvec3(hang(*wall->wall, *on_wall)[3]);
-            position.reach.add(position.point_m);
             return position;
         }
         return std::nullopt;
@@ -527,7 +524,15 @@ class Compiler {
                 within_extent(id, aim_reach, "the point the luminaire aims at");
                 return;
             }
-            if (!within_extent(id, position->reach, "the luminaire")) {
+            // The host only for the limit, as for works: a long track's far end says nothing of
+            // the light from a fixture near the origin.
+            if (position->host.beyond()) {
+                within_extent(id, position->host, "the wall, track or room the luminaire is on");
+                return;
+            }
+            Reach reach;
+            reach.add(position->point_m);
+            if (!within_extent(id, reach, "the luminaire")) {
                 return;
             }
             auto spot = std::make_shared<const light::GenericSpot>(lumens, type->beam_angle_rad,
@@ -555,9 +560,10 @@ class Compiler {
     void add_camera(const doc::Uuid& id, const doc::Viewpoint& viewpoint) {
         // Written so that NaN fails every test.
         const double fov_rad = viewpoint.field_of_view_rad;
-        if (!(fov_rad > 0.0 && fov_rad < std::numbers::pi)) {
-            problem(id, "the viewpoint's field of view is not between 0 and 180 degrees: it is "
-                        "left out");
+        static_assert(min_field_of_view_rad == 0.001, "the problem below names the limit");
+        if (!(fov_rad >= min_field_of_view_rad && fov_rad < std::numbers::pi)) {
+            problem(id, "the viewpoint's field of view is not between 0.001 rad "
+                        "(min_field_of_view_rad) and 180 degrees: it is left out");
             return;
         }
         if (!(std::isfinite(viewpoint.yaw_rad) && std::isfinite(viewpoint.pitch_rad))) {

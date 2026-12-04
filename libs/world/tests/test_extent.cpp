@@ -430,3 +430,17 @@ TEST_CASE("extent: what depends on an entity out of reach, and what does not", "
         CHECK(world.exhibits.size() == 1);
     }
 }
+
+TEST_CASE("extent: a track running out to 150 m warns, the spot hung near the origin on it does "
+          "not",
+          "[world]") {
+    // The physics reviewer's (#210): the warning is for a fixture's own point, as for works.
+    auto data = skeleton_data();
+    entity(data, track_text).track->points_m[0] = {-150.0, 1.097};
+    // The spot stays where it was, 3.465 m along x: 153.465 m from the new first point.
+    std::get<doc::OnTrack>(*entity(data, spot_text).placement).distance_m = 153.465;
+    const World world = compile(accepted(data));
+    REQUIRE(world.problems.size() == 1);
+    CHECK(has_far_problem(world, track_text));
+    CHECK(world.lights.size() == 1);
+}

@@ -109,17 +109,17 @@ TEST_CASE("the skeleton moved by (900, 900, 0) m gives the chart's 25 direct lux
     const cs::engine::WorkLux near_lux = chart_grid(near);
     const cs::engine::WorkLux far_lux = chart_grid(far);
 
-    // 0.1%, the issue's: Embree holds the scene in floats, whose spacing at 1273 m from the
-    // origin (900 sqrt 2) is 0.061 mm (2^-14 m), against about 1e-7 mm at the origin. Moving a
-    // point by delta at a distance d from the light changes I cos / d^2 by about 2 delta / d:
-    // 2 x 6.1e-5 / 2.3 m = 5e-5, a twentieth of the tolerance. The direct part is exact (a sum
-    // over point lights, no sampling), so anything beyond that is a ray offset or shadow test
-    // that changed with the distance from the origin.
+    // 1e-9, well inside the issue's 0.1%. The direct part is a sum over point lights in double
+    // precision, from the world's positions (the physics reviewer, #210): moving them by 900 m
+    // rounds them by about 900 x 2^-53 = 1e-13 m, so the readings agree to about 1e-12 (measured:
+    // 1.1e-13). Embree, whose floats are 0.061 mm apart at 900 m, only answers whether a shadow
+    // ray is blocked, and a changed answer changes a reading by 100%. So any tolerance between
+    // the two catches the same failures; 1e-9 also catches positions sent through float.
     for (std::size_t k = 0; k < near_lux.points.size(); ++k) {
         CAPTURE(k);
         const double expected = near_lux.points[k].reading.direct_lux.value;
         REQUIRE(expected > 0.0);
-        CHECK_THAT(far_lux.points[k].reading.direct_lux.value, WithinRel(expected, 1e-3));
+        CHECK_THAT(far_lux.points[k].reading.direct_lux.value, WithinRel(expected, 1e-9));
     }
-    CHECK_THAT(far_lux.direct_lux.mean, WithinRel(near_lux.direct_lux.mean, 1e-3));
+    CHECK_THAT(far_lux.direct_lux.mean, WithinRel(near_lux.direct_lux.mean, 1e-9));
 }

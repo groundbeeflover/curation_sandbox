@@ -300,7 +300,8 @@ TEST_CASE("problems: a luminaire of more than a million lumens is left out", "[w
     }
 }
 
-TEST_CASE("problems: a fixture type whose beam is narrower than 0.01 rad is left out", "[world]") {
+TEST_CASE("problems: a fixture type whose beam is narrower than 0.01 rad is left out",
+          "[world][accuracy]") {
     auto data = skeleton_data();
     auto& type = data.library.fixture_types.at("generic-spot-800");
 
@@ -312,15 +313,20 @@ TEST_CASE("problems: a fixture type whose beam is narrower than 0.01 rad is left
         CHECK(world.problems.front().entity == id(spot_text));
     }
     SECTION("0.01 rad, the limit itself, at a million lumens: the peak stays far below a float's "
-            "range") {
+            "range, whatever the field angle") {
         type.beam_angle_rad = 0.01;
-        type.field_angle_rad = 0.01;
+        // The uniform cone, the worst field angle the physics reviewer found (1.29e10 cd), a
+        // wider one and the widest.
+        type.field_angle_rad = GENERATE(0.01, 0.0109, 0.02, 2.0 * pi);
         type.flux_lm = 1e6;
         const World world = compile(accepted(data));
         REQUIRE(world.lights.size() == 1);
         CHECK(world.problems.empty());
-        // A uniform cone of 0.01 rad: 1e6 / (2 pi (1 - cos 0.005)) = 1.27e10 cd.
-        CHECK(world.lights.front().spot->peak_intensity_cd() < 1e11);
+        // A strict bound: inside the half beam the relative intensity 2^-(r^p) is at least 1/2,
+        // and the taper starts no nearer than the half field, so the integral of the profile is
+        // at least half the uniform cone's and the peak at most twice its 1e6 / (2 pi (1 - cos
+        // 0.005)) = 1.273e10 cd: 2.55e10 cd, 1e28 times below a float's 3.4e38.
+        CHECK(world.lights.front().spot->peak_intensity_cd() < 2.6e10);
     }
 }
 
@@ -373,8 +379,9 @@ TEST_CASE("problems: a viewpoint with an impossible field of view or exposure is
     auto data = skeleton_data();
     auto& viewpoint = *entity(data, viewpoint_text).viewpoint;
 
-    SECTION("a field of view of 0, pi, below 0 or NaN") {
-        viewpoint.field_of_view_rad = GENERATE(0.0, pi, -0.5, 4.0, not_a_number);
+    SECTION("a field of view under 0.001 rad, of pi, below 0 or NaN") {
+        viewpoint.field_of_view_rad =
+            GENERATE(0.0, 1e-6, 0.000999, 1e-40, pi, -0.5, 4.0, not_a_number);
     }
     SECTION("an ev100 below -10, above 30, or NaN") {
         viewpoint.ev100 = GENERATE(-10.5, 30.5, -1e300, not_a_number);
@@ -399,7 +406,7 @@ TEST_CASE("problems: a viewpoint at the ends of the ranges is compiled", "[world
     auto data = skeleton_data();
     auto& viewpoint = *entity(data, viewpoint_text).viewpoint;
     viewpoint.ev100 = GENERATE(-10.0, 30.0);
-    viewpoint.field_of_view_rad = GENERATE(1e-6, std::numbers::pi - 1e-6);
+    viewpoint.field_of_view_rad = GENERATE(0.001, std::numbers::pi - 1e-6);
     const World world = compile(accepted(data));
     CHECK(world.cameras.size() == 1);
     CHECK(world.problems.empty());

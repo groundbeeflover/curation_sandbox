@@ -81,10 +81,14 @@ inline constexpr double far_extent_m = 100.0;
 //   keeps a spot's peak intensity below about 1.3e10 cd, far inside a float's range (the GPU
 //   keeps it as one); the brightest museum fixtures emit a few thousand lumens.
 // - min_beam_angle_rad: 0.57 degrees; the narrowest real spots are a few degrees wide.
-// - A viewpoint's vertical field of view lies in (0, pi), its direction is finite, and its ev100,
-//   when set, lies in [min_ev100, max_ev100]: from deep night to well beyond direct sunlight.
+// - A viewpoint's vertical field of view lies in [min_field_of_view_rad, pi), its direction is
+//   finite, and its ev100, when set, lies in [min_ev100, max_ev100]: from deep night to well
+//   beyond direct sunlight. min_field_of_view_rad is the physics reviewer's (#210): a 2000 mm
+//   lens on full frame sees 0.012 rad, and below about 1e-4 rad the Standard tier's float
+//   view-projection loses screen precision (at 1e-38 it overflows and draws nothing).
 inline constexpr double max_luminaire_lumens = 1e6;
 inline constexpr double min_beam_angle_rad = 0.01;
+inline constexpr double min_field_of_view_rad = 0.001;
 inline constexpr double min_ev100 = -10.0;
 inline constexpr double max_ev100 = 30.0;
 
