@@ -100,11 +100,12 @@ not listed.
 change. **Embree and Slang (`embree`, `shader-slang`) are release-only**: vcpkg builds them with
 `VCPKG_BUILD_TYPE release`, and every other port in debug and release as before.
 
-- **Why:** Embree is nearly all of a cold build of the ports, and its debug half costs as much as
-  its release half: on this project's development machine (16 threads, Linux) a cold build of
-  Embree alone took @BEFORE@ in debug and release and @AFTER@ in release only. On the Windows
-  runner, where minutes count double, the two took about 2.3 hours. Slang's port downloads
-  release binaries, so release-only only stops it copying them into `debug/`.
+- **Why:** Embree is nearly all of a cold build of the ports, and its debug build is the larger
+  half. On the development machine (Linux, GCC, eight jobs), a cold build of Embree alone took
+  15 minutes and 6,500 CPU-seconds in debug and release, and 3.6 minutes and 1,700 CPU-seconds
+  in release only (M1-39, #125). On the Windows runner, where minutes count double, debug and
+  release took about 2.3 hours. Slang's port downloads release binaries, so release-only only
+  stops it copying them into `debug/`.
 - **Debug builds** link the release Embree: its CMake package names only a Release
   configuration, which CMake uses for every configuration. On Linux Embree is a static library
   with a C interface, and the debug preset's sanitizers need nothing from it. On Windows Embree
