@@ -24,6 +24,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -154,12 +155,12 @@ class Compiler {
             if (entity.wall) {
                 Reach reach;
                 reach.add(*entity.wall);
-                within_extent(id, reach);
+                within_extent(id, reach, "the wall");
             }
             if (entity.track) {
                 Reach reach;
                 reach.add(*entity.track);
-                within_extent(id, reach);
+                within_extent(id, reach, "the track");
             }
             if (entity.room) {
                 add_room(id, *entity.room);
@@ -189,20 +190,21 @@ class Compiler {
     }
 
     // Whether an entity that reaches this far may be built: not beyond max_extent_m, with a
-    // problem; beyond far_extent_m, with a warning.
-    bool within_extent(const doc::Uuid& id, const Reach& reach) {
+    // problem; beyond far_extent_m, with a warning. `what` names the entity: "the room".
+    bool within_extent(const doc::Uuid& id, const Reach& reach, std::string_view what) {
         static_assert(max_extent_m == 1000.0 && far_extent_m == 100.0,
                       "the problems below name the limits");
         if (reach.beyond()) {
-            problem(id,
-                    "it reaches more than 1000 m from the origin on an axis, or to a point that "
-                    "is not finite, beyond which the renderers cannot place it precisely "
-                    "(max_extent_m): it is left out");
+            problem(id, std::string(what) +
+                            " reaches more than 1000 m from the origin on an axis, or to a point "
+                            "that is not finite, beyond which the renderers cannot place it "
+                            "precisely (max_extent_m): it is left out");
             return false;
         }
         if (reach.far()) {
-            problem(id, "it reaches more than 100 m from the origin on an axis (far_extent_m): lux "
-                        "near its surfaces may be wrong so far from the origin");
+            problem(id, std::string(what) +
+                            " reaches more than 100 m from the origin on an axis (far_extent_m): "
+                            "lux near its surfaces may be wrong so far from the origin");
         }
         return true;
     }
@@ -223,7 +225,7 @@ class Compiler {
             reach.add(p, room.floor_height_m);
             reach.add(p, room.ceiling_height_m);
         }
-        if (!within_extent(id, reach)) {
+        if (!within_extent(id, reach, "the room")) {
             return;
         }
         const LambertMaterial walls{glm::dvec3(default_wall_albedo)};
@@ -285,7 +287,7 @@ class Compiler {
         Reach reach;
         reach.add(*wall_entity->wall);
         if (reach.beyond()) {
-            within_extent(id, reach);
+            within_extent(id, reach, "the wall the work hangs on");
             return;
         }
         glm::dmat4 transform;
@@ -306,7 +308,7 @@ class Compiler {
                 }
             }
         }
-        if (!within_extent(id, reach)) {
+        if (!within_extent(id, reach, "the work")) {
             return;
         }
 
@@ -501,7 +503,7 @@ class Compiler {
             }
             Reach reach = position->reach;
             reach.add(*aim);
-            if (!within_extent(id, reach)) {
+            if (!within_extent(id, reach, "the luminaire")) {
                 return;
             }
             auto spot = std::make_shared<const light::GenericSpot>(lumens, type->beam_angle_rad,
@@ -547,7 +549,7 @@ class Compiler {
         }
         Reach reach;
         reach.add(to_glm(viewpoint.position_m));
-        if (!within_extent(id, reach)) {
+        if (!within_extent(id, reach, "the viewpoint")) {
             return;
         }
         const double cos_pitch = std::cos(viewpoint.pitch_rad);
