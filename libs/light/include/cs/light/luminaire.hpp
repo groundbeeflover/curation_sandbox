@@ -17,6 +17,7 @@
 #include <glm/vec3.hpp>
 
 #include <memory>
+#include <utility>
 
 namespace cs::light {
 
@@ -42,12 +43,37 @@ class Luminaire {
     glm::dvec3 axis() const { return axis_z_; } // unit beam axis, in the world
     const Distribution& distribution() const { return *distribution_; }
 
+    // Equal when the position, the axes and the distribution are, the distribution by value
+    // (Distribution::same_as): luminaires built apart from equal values are equal.
+    bool operator==(const Luminaire&) const = default;
+
   private:
+    // The distribution, shared with whoever made it and compared by value.
+    class SharedDistribution {
+      public:
+        explicit SharedDistribution(std::shared_ptr<const Distribution> pointer)
+            : pointer_(std::move(pointer)) {}
+
+        explicit operator bool() const { return pointer_ != nullptr; }
+        const Distribution& operator*() const { return *pointer_; }
+        const Distribution* operator->() const { return pointer_.get(); }
+
+        bool operator==(const SharedDistribution& other) const {
+            if (!pointer_ || !other.pointer_) { // only after a move
+                return pointer_ == other.pointer_;
+            }
+            return pointer_->same_as(*other.pointer_);
+        }
+
+      private:
+        std::shared_ptr<const Distribution> pointer_;
+    };
+
     glm::dvec3 position_m_;
     glm::dvec3 axis_x_; // the fixture's axes, in the world, orthonormal
     glm::dvec3 axis_y_;
     glm::dvec3 axis_z_;
-    std::shared_ptr<const Distribution> distribution_;
+    SharedDistribution distribution_;
 };
 
 } // namespace cs::light
