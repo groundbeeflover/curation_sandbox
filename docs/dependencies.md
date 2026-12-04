@@ -104,8 +104,8 @@ change. **Embree and Slang (`embree`, `shader-slang`) are release-only**: vcpkg 
   half. On the development machine (Linux, GCC, eight jobs), a cold build of Embree alone took
   15 minutes and 6,500 CPU-seconds in debug and release, and 3.6 minutes and 1,700 CPU-seconds
   in release only (M1-39, #125). On the Windows runner, where minutes count double, debug and
-  release took about 2.3 hours. Slang's port downloads release binaries, so release-only only
-  stops it copying them into `debug/`.
+  release took about 2.3 hours and release only 1.1 hours. Slang's port downloads release
+  binaries, so release-only only stops it copying them into `debug/`.
 - **Debug builds** link the release Embree: its CMake package names only a Release
   configuration, which CMake uses for every configuration. On Linux Embree is a static library
   with a C interface, and the debug preset's sanitizers need nothing from it. On Windows Embree
@@ -120,10 +120,10 @@ change. **Embree and Slang (`embree`, `shader-slang`) are release-only**: vcpkg 
   kernels called and crashed in, on a CPU with AVX-512 (M1-46, #168). If Embree's debug build
   ever comes back on Windows, so must that flag. Linux never needed it: GCC and Clang always
   inline Embree's `__forceinline`.
-- **Cost:** a change to a triplet, or to a file in `triplets/post-portfile/`, changes the ABI hash
-  of every package built with it, so the CI jobs rebuild them all once, Embree taking about an
-  hour on Windows. Each ci.yml cache key hashes its job's triplet and `triplets/post-portfile/`,
-  so ci.yml saves the rebuilt packages. gpu.yml's Windows job only restores them and stops at 45
+- **Cost:** any change to a triplet, even to a comment, changes the ABI hash of every package
+  built with it, and a change to a file in `triplets/post-portfile/` that of each port that
+  includes it, so the CI jobs rebuild them once. Each ci.yml cache key hashes its job's triplet
+  and `triplets/post-portfile/`, so ci.yml saves the rebuilt packages. gpu.yml's Windows job only restores them and stops at 45
   minutes: rerun it once ci.yml's Windows job has saved them, in the pull request and again on
   main after the merge.
 
