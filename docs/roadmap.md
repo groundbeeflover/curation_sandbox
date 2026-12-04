@@ -474,7 +474,7 @@ friends' machines (an RTX 40-series PC and an Intel integrated laptop) to record
 | **M2-26** | Spotlight shadow maps, cached while lights are still | gpu | feature | M | agent | M1-22, M1-29, M1-34 | `libs/gpu/include/cs/gpu/shadows.hpp`, `libs/gpu/src/shadows.cpp`, `libs/gpu/shaders/shadow.slang`, `libs/gpu/shaders/standard.slang`, `libs/gpu/src/standard_tier.cpp`, `libs/gpu/tests/test_shadows.cpp`, `tests/golden/skeleton-standard/`, `tests/integration/test_shadows_vs_engine.cpp`, `docs/adr/0002-rendering-tiers.md` |
 | **M2-27** | Texture residency by on-screen size, within a budget | gpu | feature | M | agent | M1-21, M2-26, M1-43, M1-48, M2-56, M2-61, M1-50 | `libs/gpu/include/cs/gpu/residency.hpp`, `libs/gpu/src/residency.cpp`, `libs/gpu/src/scene.cpp`, `libs/gpu/tests/test_residency.cpp`, `libs/gpu/shaders/standard.slang`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/ui/src/viewport/gpu_context.hpp` |
 | **M2-28** | Lux on every work, recomputed in the background | engine | feature | M | agent | M1-15, M2-24, M1-28, M2-29 | `libs/engine/include/cs/engine/lux_service.hpp`, `libs/engine/src/lux_service.cpp`, `libs/engine/tests/test_lux_service.cpp`, `apps/cs-bench/`, `libs/engine/src/lighting.hpp`, `libs/engine/src/lux.cpp`, `libs/engine/src/path_tracer.cpp` |
-| **M2-29** | The gallery-50 benchmark scene and a memory check in CI | ci | test | M | agent | M1-28, M1-29, M2-08, M2-27, M2-31, M1-31, M1-46, M1-51 | `apps/cs-bench/`, `bench/baselines/`, `.github/workflows/gpu.yml` |
+| **M2-29** | The gallery-50 benchmark scene and a memory check in CI | ci | test | M | agent | M1-28, M1-29, M2-08, M2-27, M2-31, M1-31, M1-46, M1-51, M2-51 | `apps/cs-bench/`, `bench/baselines/`, `.github/workflows/gpu.yml`, `scripts/perf-compare.py`, `scripts/tests/test_perf_compare.py`, `.claude/skills/perf-check/SKILL.md` |
 | M2-30 | Journey J1 as an automated test | editor | test | S | agent | M2-02, M2-03, M2-33, M2-15, M2-16, M2-17, M2-21 | `libs/editor/tests/test_journey_j1.cpp`, `libs/editor/tests/data/journeys/` |
 | M2-31 | Walls, openings, finishes and placeholders in the render world | world | feature | M | agent | M2-01, M2-06, M1-13, M2-52 | `libs/world/src/compile.cpp`, `libs/world/src/walls.cpp`, `libs/world/tests/test_walls_world.cpp` |
 | M2-32 | TIFF import and fuzz targets for every image loader | assets | feature | S | agent | M2-09, M1-41, M1-43 | `libs/assets/src/tiff.cpp`, `libs/assets/tests/test_import_tiff.cpp`, `libs/assets/tests/data/tiff/`, `libs/assets/fuzz/`, `libs/assets/src/asset_file.cpp` |
@@ -625,6 +625,7 @@ graph LR
   M2_08 --> M2_29
   M2_27 --> M2_29
   M2_31 --> M2_29
+  M2_51 --> M2_29
   M2_02 --> M2_30
   M2_03 --> M2_30
   M2_33 --> M2_30
@@ -678,7 +679,7 @@ graph LR
   M2_55 --> M2_62
   classDef crit stroke:#b60205,stroke-width:3px
   class M2_26,M2_44,M2_61,M2_27,M2_29,M2_28,M2_37 crit
-  linkStyle 32,34,36,57,69,86 stroke:#b60205,stroke-width:3px
+  linkStyle 32,34,36,58,70,87 stroke:#b60205,stroke-width:3px
 ```
 
 Within M2 the longest chain runs from the frame and finish library through walls in the render
