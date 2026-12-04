@@ -2836,21 +2836,26 @@ area = "ci"
 type = "test"
 size = "M"
 owner = "agent"
-blocked_by = ["M1-28", "M1-29", "M2-08", "M2-27", "M2-31", "M1-31", "M1-46", "M1-51"]
-touches = ["apps/cs-bench/", "bench/baselines/", ".github/workflows/gpu.yml"]
+blocked_by = ["M1-28", "M1-29", "M2-08", "M2-27", "M2-31", "M1-31", "M1-46", "M1-51", "M2-51"]
+touches = ["apps/cs-bench/", "bench/baselines/", ".github/workflows/gpu.yml", "scripts/perf-compare.py", "scripts/tests/test_perf_compare.py", ".claude/skills/perf-check/SKILL.md"]
 goal = "The full-gallery benchmark the budgets are written against, generated reproducibly through the document model and checked for memory on every pull request."
 context = [
   "docs/product/blueprint.md, section 6: gallery-50 (two rooms, 50 framed works with 4k textures, 40 spotlights)",
   "cs-bench (M1-28); perf-compare.py and enforced_from in bench/budgets.json (M1-33); the gpu workflow (M1-29)",
   "Only libs/doc writes project files: the generator uses it",
+  "perf-compare.py's floors (M2-51, PR #225) come from nine runs of an empty room on the 780M, frames of about 1 ms: 0.25 ms for most times, 0.5 ms for the two p99s (1.3 x their 0.39 ms spread) and 12 ms for load_time_s (1.3 x its 9 ms spread). The comment above TAIL_FLOOR_S asks for them to be measured again on a heavier scene; gallery-50 is the first",
+  "startup_time_s has no floor of its own and nothing measures it before `curation --benchmark-startup` (M4, E4.5); until then the 2.5% share applies, 50 ms of a 2 s start",
 ]
 acceptance = [
   "`cs-bench generate gallery-50 --out build/bench/scenes/gallery-50` writes the scene deterministically through libs/doc: an 8 x 6 m and a 6 x 6 m room, 4 m high, joined by a passage, 50 framed works across the six styles, 40 spotlights, and 4096^2 procedural test textures; generating twice gives identical files; nothing generated is committed",
   "The gpu workflow generates gallery-50 and runs cs-bench on it on lavapipe (60 frames at 640x360), failing if GPU memory exceeds 1.5 GB or peak resident memory minus GPU memory exceeds 2 GB (on lavapipe GPU memory lives in the process)",
   "A run on the 780M at 1080p is saved as bench/baselines/radeon-780m/gallery-50-standard.json; `perf-compare.py --milestone M2` passes (frame time is enforced from M4) and the PR reports p95 against the 16.7 ms budget with the largest costs if over",
+  "The floors are measured again on gallery-50: nine runs at one revision on the 780M at 1080p, compared as M2-51 did (medians of three by p95, every pair of runs of the same code). The PR gives each metric's widest spread. A floor that lets a pair fail becomes 1.3 x that spread, and the others stay; afterwards no pair fails `perf-compare.py`. The comment above TAIL_FLOOR_S, the docstring, test_perf_compare.py and the /perf-check skill give the figures",
+  "The same comment says startup_time_s gets a floor of its own, set the same way from runs of `curation --benchmark-startup` (M4, E4.5), and uses the 2.5% share until then",
 ]
 out_of_scope = ["Optimising to the frame-time budget (M3 and M4)"]
 verification = [
+  "python3 -m unittest discover -s scripts/tests -v",
   "cmake --preset release && cmake --build --preset release && ./build/release/apps/cs-bench/cs-bench generate gallery-50 --out build/bench/scenes/gallery-50",
   "./build/release/apps/cs-bench/cs-bench build/bench/scenes/gallery-50 --tier standard --size 1920x1080 --frames 600 --out build/bench/gallery-50.json && python3 scripts/perf-compare.py build/bench/gallery-50.json --budgets bench/budgets.json --baseline bench/baselines/radeon-780m/gallery-50-standard.json --milestone M2",
 ]
