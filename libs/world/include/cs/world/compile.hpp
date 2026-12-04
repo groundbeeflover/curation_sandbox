@@ -57,6 +57,41 @@ inline constexpr DefaultFrame default_frame{};
 // either surface. [C]
 inline constexpr double min_face_offset_m = 0.001;
 
+// How far from the origin compile places things, on any axis (M2-52). An entity is built from
+// points: a room's outline at its floor and ceiling heights, a wall's or track's ends at their
+// heights, a work's corners, a luminaire's position, a viewpoint's position. One with a point
+// beyond max_extent_m, or not finite, is left out with a problem, and so is what hangs on such a
+// wall or track, sits in such a room's ceiling, or aims at such a point; a frame beyond it is
+// left out and its work shown unframed. One with a point of its own beyond far_extent_m is
+// built, with a problem warning that the lux near its surfaces may be wrong. The physics reviewer's
+// numbers (#210): [C]
+// - max_extent_m: the GPU stores world-space vertices as floats, whose spacing is 0.061 mm at
+//   1 km, a sixteenth of min_face_offset_m, but 0.98 mm at 10 km, where a work and its wall
+//   fight in depth. Embree's rays are floats too, and refuse coordinates near their range.
+// - far_extent_m: the engine's ray offset, 1e-5 of the largest coordinate, passes
+//   min_face_offset_m at 100 m (and the frame's front lip at 500 m), so beyond it a ray leaving
+//   one surface may start beyond a surface in front of it.
+inline constexpr double max_extent_m = 1000.0;
+inline constexpr double far_extent_m = 100.0;
+
+// The light and camera values compile accepts (M2-52); outside them an entity is left out with a
+// problem, except a colour temperature, which is shown at the nearer end of
+// cct_min_kelvin to cct_max_kelvin (cs/core/colour.hpp), with a problem. [C]
+// - max_luminaire_lumens: a fixture type's lumens times the dimming. With min_beam_angle_rad it
+//   keeps a spot's peak intensity below about 1.3e10 cd, far inside a float's range (the GPU
+//   keeps it as one); the brightest museum fixtures emit a few thousand lumens.
+// - min_beam_angle_rad: 0.57 degrees; the narrowest real spots are a few degrees wide.
+// - A viewpoint's vertical field of view lies in [min_field_of_view_rad, pi), its direction is
+//   finite, and its ev100, when set, lies in [min_ev100, max_ev100]: from deep night to well
+//   beyond direct sunlight. min_field_of_view_rad is the physics reviewer's (#210): a 2000 mm
+//   lens on full frame sees 0.012 rad, and below about 1e-4 rad the Standard tier's float
+//   view-projection loses screen precision (at 1e-38 it overflows and draws nothing).
+inline constexpr double max_luminaire_lumens = 1e6;
+inline constexpr double min_beam_angle_rad = 0.01;
+inline constexpr double min_field_of_view_rad = 0.001;
+inline constexpr double min_ev100 = -10.0;
+inline constexpr double max_ev100 = 30.0;
+
 // Takes a document, which the caller keeps; the world copies what it needs.
 World compile(const doc::Document& document);
 

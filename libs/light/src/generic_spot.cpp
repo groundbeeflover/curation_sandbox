@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -114,6 +115,12 @@ double GenericSpot::relative_intensity(double theta_rad) const {
 }
 
 double GenericSpot::intensity_cd(glm::dvec3 direction) const {
+    // Checked on each component before theta is computed: hypot(NaN, inf) is +inf (C Annex F),
+    // so (NaN, inf, 0) would read as 90 degrees from the axis, and the uniform cone's comparison
+    // would turn a NaN angle into 0 cd.
+    if (!(std::isfinite(direction.x) && std::isfinite(direction.y) && std::isfinite(direction.z))) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
     // A zero vector is the axis even when its z is -0.0, which atan2 would read as pi.
     const double sin_part = std::hypot(direction.x, direction.y);
     const double theta =

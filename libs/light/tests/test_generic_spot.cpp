@@ -285,3 +285,87 @@ TEST_CASE("generic spot: an example from ADR 0003", "[light][accuracy]") {
     CHECK(spot.peak_intensity_cd() > 30'000.0);
     CHECK(spot.peak_intensity_cd() < 60'000.0);
 }
+
+TEST_CASE("generic spot: a direction with a NaN or infinite component gives NaN", "[light]") {
+    // M2-52 (#210): a direction that is not a finite vector has no angle from the axis. Before,
+    // the uniform cone compared a NaN angle with its half beam and gave 0 cd, and hypot(NaN, inf)
+    // is +inf (C Annex F), so (NaN, inf, 0) read as 90 degrees from the axis in both branches.
+    // A NaN tells the caller something went wrong; 0 cd would hide it as darkness.
+    const auto spot_kind = GENERATE(0, 1);
+    const GenericSpot spot = spot_kind == 0 ? GenericSpot(500.0, deg(30), deg(30))
+                                            : GenericSpot(800.0, deg(24), deg(36));
+    CAPTURE(spot_kind == 0 ? "a uniform cone of 30 degrees" : "a 24 / 36 degree spot");
+
+    SECTION("a NaN in each component") {
+        CHECK(std::isnan(spot.intensity_cd({not_a_number, 0.0, 1.0})));
+        CHECK(std::isnan(spot.intensity_cd({0.0, not_a_number, 1.0})));
+        CHECK(std::isnan(spot.intensity_cd({0.0, 0.0, not_a_number})));
+    }
+    SECTION("(NaN, inf, 0), which hypot reads as infinite") {
+        CHECK(std::isnan(spot.intensity_cd({not_a_number, infinity, 0.0})));
+    }
+    SECTION("an infinite component, of either sign, in each place") {
+        for (const double inf : {infinity, -infinity}) {
+            CAPTURE(inf);
+            CHECK(std::isnan(spot.intensity_cd({inf, 0.0, 1.0})));
+            CHECK(std::isnan(spot.intensity_cd({0.0, inf, 1.0})));
+            CHECK(std::isnan(spot.intensity_cd({0.0, 0.0, inf})));
+        }
+    }
+    SECTION("finite directions are unchanged: the axis, a zero vector, behind") {
+        CHECK(spot.intensity_cd({0.0, 0.0, 1.0}) == spot.peak_intensity_cd());
+        CHECK(spot.intensity_cd({0.0, 0.0, -0.0}) == spot.peak_intensity_cd());
+        CHECK(spot.intensity_cd({0.0, 0.0, -1.0}) == 0.0);
+    }
+}
+
+namespace {
+
+// A distribution of another kind, which gives the same intensity as the spot it wraps in every
+// direction: same_as compares kinds and values, not what the two happen to emit.
+class OtherKind final : public cs::light::Distribution {
+  public:
+    explicit OtherKind(const GenericSpot& spot) : spot_(spot) {}
+    double intensity_cd(glm::dvec3 direction) const override {
+        return spot_.intensity_cd(direction);
+    }
+    double total_lumens() const override { return spot_.total_lumens(); }
+
+  private:
+    GenericSpot spot_;
+};
+
+} // namespace
+
+TEST_CASE("generic spot: same_as compares by value, both ways, and only with spots", "[light]") {
+    // The owner's comment on #210, after M1-42 (#231): Luminaire's operator== compares
+    // distributions through same_as, which had no test of its own in light.
+    const GenericSpot spot(800.0, deg(15), deg(25));
+    const cs::light::Distribution& as_distribution = spot;
+
+    SECTION("equal values in separate objects are the same, both ways") {
+        const GenericSpot twin(800.0, deg(15), deg(25));
+        CHECK(spot.same_as(twin));
+        CHECK(twin.same_as(spot));
+        CHECK(as_distribution.same_as(twin));
+        CHECK(spot.same_as(spot));
+    }
+    SECTION("other lumens, beam angle or field angle are not, both ways") {
+        const GenericSpot other_lumens(801.0, deg(15), deg(25));
+        const GenericSpot other_beam(800.0, deg(16), deg(25));
+        const GenericSpot other_field(800.0, deg(15), deg(26));
+        for (const GenericSpot* other : {&other_lumens, &other_beam, &other_field}) {
+            CHECK_FALSE(spot.same_as(*other));
+            CHECK_FALSE(other->same_as(spot));
+        }
+    }
+    SECTION("a distribution of another kind never is, even with the same intensities") {
+        const OtherKind other(spot);
+        CHECK(other.intensity_cd({0.0, 0.0, 1.0}) == spot.intensity_cd({0.0, 0.0, 1.0}));
+        CHECK_FALSE(spot.same_as(other));
+        CHECK_FALSE(other.same_as(spot));
+        // The base's same_as: one that does not override it is the same only as itself.
+        CHECK(other.same_as(other));
+        CHECK_FALSE(other.same_as(OtherKind(spot)));
+    }
+}

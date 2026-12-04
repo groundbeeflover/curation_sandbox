@@ -23,7 +23,8 @@ class Distribution {
     virtual ~Distribution() = default;
 
     // Intensity in candela towards direction, in fixture space. The direction need not be of
-    // unit length; a zero vector counts as the beam axis, and a NaN component gives NaN.
+    // unit length; a zero vector counts as the beam axis, and a NaN or infinite component gives
+    // NaN, which has no angle from the axis.
     virtual double intensity_cd(glm::dvec3 direction) const = 0;
 
     // All the light the fixture emits, in lumens: intensity_cd integrated over the sphere.

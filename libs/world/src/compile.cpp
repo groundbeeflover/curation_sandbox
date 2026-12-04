@@ -4,6 +4,7 @@
 
 #include "room_walls.hpp"
 
+#include <cs/core/colour.hpp>
 #include <cs/doc/components.hpp>
 #include <cs/doc/document.hpp>
 #include <cs/doc/work.hpp>
@@ -18,9 +19,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -106,6 +110,51 @@ std::pair<glm::dvec2, bool> along_polyline(const std::vector<doc::Vec2>& points,
     return {to_glm(points.back()), left_m <= 0.0};
 }
 
+// How far the points an entity is built from reach, against max_extent_m and far_extent_m
+// (compile.hpp). A point that is not finite reaches beyond.
+class Reach {
+  public:
+    void add(const glm::dvec3& point_m) {
+        for (glm::length_t i = 0; i < 3; ++i) {
+            const double distance_m = std::abs(point_m[i]);
+            beyond_ = beyond_ || !(distance_m <= max_extent_m);
+            far_ = far_ || distance_m > far_extent_m;
+        }
+    }
+    void add(const doc::Vec2& point_m, double z_m) { add(glm::dvec3(point_m.x, point_m.y, z_m)); }
+    // A wall stands from z = 0 to its height.
+    void add(const doc::Wall& wall) {
+        for (const doc::Vec2& end : {wall.start_m, wall.end_m}) {
+            add(end, 0.0);
+            add(end, wall.height_m);
+        }
+    }
+    void add(const doc::Track& track) {
+        for (const doc::Vec2& point : track.points_m) {
+            add(point, track.height_m);
+        }
+    }
+    // The corners of a box hung on a wall: size_m across, centred on the origin of its own
+    // coordinates, from its back (z = 0) to depth_m in front, taken to the world by transform.
+    void add_box(const glm::dmat4& transform, glm::dvec2 size_m, double depth_m) {
+        for (const double u : {-0.5, 0.5}) {
+            for (const double v : {-0.5, 0.5}) {
+                for (const double w : {0.0, 1.0}) {
+                    add(glm::dvec3(transform *
+                                   glm::dvec4(u * size_m.x, v * size_m.y, w * depth_m, 1.0)));
+                }
+            }
+        }
+    }
+
+    bool beyond() const { return beyond_; }
+    bool far() const { return far_; }
+
+  private:
+    bool beyond_ = false;
+    bool far_ = false;
+};
+
 class Compiler {
   public:
     explicit Compiler(const doc::Document& document) : document_(document) {}
@@ -113,6 +162,18 @@ class Compiler {
     World run() {
         // Lights aim at exhibits, so exhibits come first; each kind is in the order of ids.
         for (const auto& [id, entity] : document_.entities()) {
+            // Walls and tracks draw nothing (compile.hpp), but a curator should know of one
+            // that is out of reach: what hangs on it is left out too.
+            if (entity.wall) {
+                Reach reach;
+                reach.add(*entity.wall);
+                within_extent(id, reach, "the wall");
+            }
+            if (entity.track) {
+                Reach reach;
+                reach.add(*entity.track);
+                within_extent(id, reach, "the track");
+            }
             if (entity.room) {
                 add_room(id, *entity.room);
             }
@@ -140,6 +201,26 @@ class Compiler {
         world_.problems.push_back({to_id(id), std::move(reason)});
     }
 
+    // Whether an entity that reaches this far may be built: not beyond max_extent_m, with a
+    // problem; beyond far_extent_m, with a warning. `what` names the entity: "the room".
+    bool within_extent(const doc::Uuid& id, const Reach& reach, std::string_view what) {
+        static_assert(max_extent_m == 1000.0 && far_extent_m == 100.0,
+                      "the problems below name the limits");
+        if (reach.beyond()) {
+            problem(id, std::string(what) +
+                            " reaches more than 1000 m from the origin on an axis, or to a point "
+                            "that is not finite, beyond which the renderers cannot place it "
+                            "precisely (max_extent_m): it is left out");
+            return false;
+        }
+        if (reach.far()) {
+            problem(id, std::string(what) +
+                            " reaches more than 100 m from the origin on an axis (far_extent_m): "
+                            "lux near its surfaces may be wrong so far from the origin");
+        }
+        return true;
+    }
+
     std::uint32_t add_instance(const doc::Uuid& id, Part part, geom::Mesh mesh, Material material,
                                const glm::dmat4& transform) {
         world_.meshes.push_back(std::move(mesh));
@@ -151,6 +232,14 @@ class Compiler {
     }
 
     void add_room(const doc::Uuid& id, const doc::Room& room) {
+        Reach reach;
+        for (const doc::Vec2& p : room.outline_m) {
+            reach.add(p, room.floor_height_m);
+            reach.add(p, room.ceiling_height_m);
+        }
+        if (!within_extent(id, reach, "the room")) {
+            return;
+        }
         const LambertMaterial walls{glm::dvec3(default_wall_albedo)};
         const double height_m = room.ceiling_height_m - room.floor_height_m;
         try {
@@ -206,6 +295,14 @@ class Compiler {
         const double depth_m =
             std::max(work->form.depth_m.value_or(0.0), min_face_offset_m - on_wall->stand_off_m);
         const geom::FlatWork flat{work->form.width_m, work->form.height_m, depth_m};
+        // The wall's ends first: geom refuses a wall that is not finite. Only for the limit: a
+        // long wall's far end says nothing of the light on a work near the origin.
+        Reach wall_reach;
+        wall_reach.add(*wall_entity->wall);
+        if (wall_reach.beyond()) {
+            within_extent(id, wall_reach, "the wall the work hangs on");
+            return;
+        }
         glm::dmat4 transform;
         geom::Mesh face_mesh;
         try {
@@ -213,6 +310,11 @@ class Compiler {
             face_mesh = geom::painting_quad(own_coordinates(), flat, {});
         } catch (const std::logic_error& error) {
             problem(id, std::string("the work cannot be hung: ") + error.what());
+            return;
+        }
+        Reach reach;
+        reach.add_box(transform, {flat.width_m, flat.height_m}, flat.depth_m);
+        if (!within_extent(id, reach, "the work")) {
             return;
         }
 
@@ -269,6 +371,14 @@ class Compiler {
                             error.what());
             return;
         }
+        // A framing's width may be any positive number. Only for the limit: the work's own
+        // corners have given any warning.
+        Reach reach;
+        reach.add_box(transform, sight_m + 2.0 * frame.member_width_m, frame.depth_m);
+        if (reach.beyond()) {
+            within_extent(id, reach, "the frame");
+            return;
+        }
         LambertMaterial finish{glm::dvec3(default_frame.albedo)};
         if (framing.colour) {
             // The document allows any colour of at least 0; a surface reflects at most all the
@@ -283,8 +393,9 @@ class Compiler {
     }
 
     struct FixturePosition {
-        glm::dvec3 point_m;
+        glm::dvec3 point_m{0.0};
         bool beyond_track = false; // placed at the end of a track it runs past
+        Reach host;                // the wall, track or room it is on, for max_extent_m only
     };
 
     // Where a luminaire's placement puts it; nullopt for placements luminaires cannot have yet
@@ -296,23 +407,40 @@ class Compiler {
                 return std::nullopt;
             }
             const auto [point, on] = along_polyline(track->track->points_m, on_track->distance_m);
-            return FixturePosition{glm::dvec3(point, track->track->height_m), !on};
+            FixturePosition position;
+            position.point_m = glm::dvec3(point, track->track->height_m);
+            position.beyond_track = !on;
+            position.host.add(*track->track);
+            return position;
         }
         if (const auto* on_ceiling = std::get_if<doc::OnCeiling>(&placement)) {
             const doc::Entity* room = document_.find_entity(on_ceiling->room);
             if (room == nullptr || !room->room) {
                 return std::nullopt;
             }
-            return FixturePosition{
-                glm::dvec3(to_glm(on_ceiling->position_m), room->room->ceiling_height_m)};
+            FixturePosition position;
+            position.point_m =
+                glm::dvec3(to_glm(on_ceiling->position_m), room->room->ceiling_height_m);
+            // A room out of reach is left out, and so is what is in its ceiling.
+            for (const doc::Vec2& p : room->room->outline_m) {
+                position.host.add(p, room->room->ceiling_height_m);
+            }
+            return position;
         }
         if (const auto* on_wall = std::get_if<doc::OnWall>(&placement)) {
             const doc::Entity* wall = document_.find_entity(on_wall->wall);
             if (wall == nullptr || !wall->wall) {
                 return std::nullopt;
             }
-            // The origin of the thing's own coordinates: the centre of its back.
-            return FixturePosition{glm::dvec3(hang(*wall->wall, *on_wall)[3])};
+            // The origin of the thing's own coordinates: the centre of its back. geom refuses a
+            // wall that is not finite; one out of reach has no point to give, so that a
+            // luminaire aimed at this one is out of reach too.
+            FixturePosition position;
+            position.host.add(*wall->wall);
+            position.point_m = position.host.beyond()
+                                   ? glm::dvec3(std::numeric_limits<double>::quiet_NaN())
+                                   : glm::dvec3(hang(*wall->wall, *on_wall)[3]);
+            return position;
         }
         return std::nullopt;
     }
@@ -363,6 +491,19 @@ class Compiler {
         if (luminaire.dimming <= 0.0) {
             return; // switched off: it emits nothing
         }
+        static_assert(max_luminaire_lumens == 1e6 && min_beam_angle_rad == 0.01,
+                      "the problems below name the limits");
+        const double lumens = type->flux_lm * luminaire.dimming;
+        if (!(lumens <= max_luminaire_lumens)) {
+            problem(id, "the luminaire emits more than a million lumens, its fixture type's times "
+                        "its dimming (max_luminaire_lumens): it is left out");
+            return;
+        }
+        if (!(type->beam_angle_rad >= min_beam_angle_rad)) {
+            problem(id, "the luminaire's fixture type has a beam narrower than 0.01 rad "
+                        "(min_beam_angle_rad): it is left out");
+            return;
+        }
         try {
             const auto position =
                 entity.placement ? fixture_position(*entity.placement) : std::nullopt;
@@ -375,13 +516,41 @@ class Compiler {
                 problem(id, "the luminaire aims at an entity that has no position in the world");
                 return;
             }
-            auto spot = std::make_shared<const light::GenericSpot>(
-                type->flux_lm * luminaire.dimming, type->beam_angle_rad, type->field_angle_rad);
+            // The aim point only for the limit: the light leaves from the luminaire, and what it
+            // falls on far away gives its own warning.
+            Reach aim_reach;
+            aim_reach.add(*aim);
+            if (aim_reach.beyond()) {
+                within_extent(id, aim_reach, "the point the luminaire aims at");
+                return;
+            }
+            // The host only for the limit, as for works: a long track's far end says nothing of
+            // the light from a fixture near the origin.
+            if (position->host.beyond()) {
+                within_extent(id, position->host, "the wall, track or room the luminaire is on");
+                return;
+            }
+            Reach reach;
+            reach.add(position->point_m);
+            if (!within_extent(id, reach, "the luminaire")) {
+                return;
+            }
+            auto spot = std::make_shared<const light::GenericSpot>(lumens, type->beam_angle_rad,
+                                                                   type->field_angle_rad);
+            // cct_to_linear_rgb clamps to its range; clamped here, the world says what is shown.
+            // Written so that NaN goes to the low end.
+            const double wanted_k =
+                luminaire.colour_temperature_k.value_or(type->colour_temperature_k);
+            const double shown_k =
+                !(wanted_k >= cct_min_kelvin) ? cct_min_kelvin : std::min(wanted_k, cct_max_kelvin);
             world_.lights.push_back(
-                {to_id(id), light::Luminaire(position->point_m, *aim, spot), spot,
-                 luminaire.colour_temperature_k.value_or(type->colour_temperature_k)});
+                {to_id(id), light::Luminaire(position->point_m, *aim, spot), spot, shown_k});
             if (position->beyond_track) {
                 problem(id, "the luminaire is beyond its track's end; it is shown at the end");
+            }
+            if (shown_k != wanted_k) {
+                problem(id, "the luminaire's colour temperature is outside 1667 to 25000 K, the "
+                            "range its colour is defined over; it is shown at the nearer end");
             }
         } catch (const std::logic_error& error) {
             problem(id, std::string("the luminaire cannot be built: ") + error.what());
@@ -389,6 +558,30 @@ class Compiler {
     }
 
     void add_camera(const doc::Uuid& id, const doc::Viewpoint& viewpoint) {
+        // Written so that NaN fails every test.
+        const double fov_rad = viewpoint.field_of_view_rad;
+        static_assert(min_field_of_view_rad == 0.001, "the problem below names the limit");
+        if (!(fov_rad >= min_field_of_view_rad && fov_rad < std::numbers::pi)) {
+            problem(id, "the viewpoint's field of view is not between 0.001 rad "
+                        "(min_field_of_view_rad) and 180 degrees: it is left out");
+            return;
+        }
+        if (!(std::isfinite(viewpoint.yaw_rad) && std::isfinite(viewpoint.pitch_rad))) {
+            problem(id, "the viewpoint's direction is not finite: it is left out");
+            return;
+        }
+        static_assert(min_ev100 == -10.0 && max_ev100 == 30.0, "the problem below names the range");
+        if (viewpoint.ev100 && !(*viewpoint.ev100 >= min_ev100 && *viewpoint.ev100 <= max_ev100)) {
+            problem(id,
+                    "the viewpoint's exposure is outside EV100 -10 to 30 (min_ev100, max_ev100): "
+                    "it is left out");
+            return;
+        }
+        Reach reach;
+        reach.add(to_glm(viewpoint.position_m));
+        if (!within_extent(id, reach, "the viewpoint")) {
+            return;
+        }
         const double cos_pitch = std::cos(viewpoint.pitch_rad);
         const double sin_pitch = std::sin(viewpoint.pitch_rad);
         const double cos_yaw = std::cos(viewpoint.yaw_rad);
