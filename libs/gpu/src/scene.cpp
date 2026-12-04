@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -147,11 +148,27 @@ MaterialData material_values(const world::Material& material) {
 
 // ---- Textures, checked -------------------------------------------------------------------------
 
+// What the device can hold as one RGBA16F texture, asked once per scene, or nothing when it cannot
+// sample RGBA16F at all. Only VK_ERROR_FORMAT_NOT_SUPPORTED says that. The format and usage are
+// ones Vulkan requires, so the other errors the query returns (out of memory in practice) are
+// failures, and throw.
+std::optional<VkImageFormatProperties> texture_limits(VkPhysicalDevice physical_device) {
+    VkImageFormatProperties properties{};
+    const VkResult result = vkGetPhysicalDeviceImageFormatProperties(
+        physical_device, texture_format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, texture_usage,
+        0, &properties);
+    if (result == VK_ERROR_FORMAT_NOT_SUPPORTED)
+        return std::nullopt;
+    detail::check(result, "asking about RGBA16F textures", who);
+    return properties;
+}
+
 // Why the device cannot hold this texture as given, or empty when it can. The loader is anyone's
 // function, so its chain is checked as load_texture promises it: exactly mip_level_count levels,
 // each half the one above, rounded down and at least 1. Extra 1 x 1 levels would otherwise pass,
 // and the image would be made with more levels than its size allows.
-std::string texture_problem(const assets::Texture& texture, VkPhysicalDevice physical_device) {
+std::string texture_problem(const assets::Texture& texture,
+                            const VkImageFormatProperties& properties) {
     if (texture.levels.empty() || texture.width() <= 0 || texture.height() <= 0)
         return "the image is empty";
     if (texture.levels.size() !=
@@ -168,11 +185,6 @@ std::string texture_problem(const assets::Texture& texture, VkPhysicalDevice phy
             return "mip level " + std::to_string(level) + " is not half the level above";
         bytes += VkDeviceSize{level_side(width, level)} * level_side(height, level) * texel_bytes;
     }
-    VkImageFormatProperties properties{};
-    if (vkGetPhysicalDeviceImageFormatProperties(physical_device, texture_format, VK_IMAGE_TYPE_2D,
-                                                 VK_IMAGE_TILING_OPTIMAL, texture_usage, 0,
-                                                 &properties) != VK_SUCCESS)
-        return "the device cannot sample RGBA16F textures";
     if (width > properties.maxExtent.width || height > properties.maxExtent.height ||
         levels > properties.maxMipLevels || bytes > properties.maxResourceSize)
         return std::to_string(width) + " x " + std::to_string(height) +
@@ -308,31 +320,54 @@ Scene::Scene(const Device& device, const world::World& world, const TextureLoade
     // Materials, and the textures they name: each asset loaded once, or reported once.
     // By (sha256, extension), as the engine keeps them: two refused names that join to the same
     // "<sha256>.<extension>" are still two assets, reported twice.
+    // Room for every asset the materials name, made before any is added, so that adding one cannot
+    // throw: textures_ and pending stay in step (record_upload reads pending[t] for every
+    // texture t), and a material is given an index only once both hold its texture.
+    const auto most_textures = static_cast<std::size_t>(
+        std::ranges::count_if(world.materials, [](const world::Material& material) {
+            const auto* painting = std::get_if<world::PaintingSurface>(&material);
+            return painting != nullptr && painting->image;
+        }));
+    // Asked once, and only when some painting has an image.
+    const std::optional<VkImageFormatProperties> limits =
+        most_textures > 0 ? texture_limits(device.physical_device()) : std::nullopt;
     std::vector<PendingTexture> pending; // parallel to textures_
+    static_assert(std::is_nothrow_move_constructible_v<Texture> &&
+                      std::is_nothrow_move_constructible_v<PendingTexture>,
+                  "adding a texture must only move it into the room reserved here");
+    textures_.reserve(most_textures);
+    pending.reserve(most_textures);
+    problems_.reserve(most_textures);
     std::map<std::pair<std::string, std::string>, std::uint32_t> texture_of; // or no_texture
     const auto texture_for = [&](const world::AssetRef& asset) {
         const auto [entry, added] =
             texture_of.try_emplace(std::pair(asset.sha256, asset.extension), no_texture);
         if (!added)
             return entry->second;
-        std::string reason;
-        try {
-            assets::Texture texture = load_texture(asset);
-            reason = texture_problem(texture, device.physical_device());
-            if (reason.empty()) {
-                entry->second = static_cast<std::uint32_t>(textures_.size());
-                textures_.push_back({asset, static_cast<std::uint32_t>(texture.width()),
-                                     static_cast<std::uint32_t>(texture.height()),
-                                     static_cast<std::uint32_t>(texture.levels.size())});
-                pending.push_back({std::move(texture), {}});
-                return entry->second;
+        std::string reason = "the device cannot sample RGBA16F textures";
+        if (limits) {
+            try {
+                assets::Texture texture = load_texture(asset);
+                reason = texture_problem(texture, *limits);
+                if (reason.empty()) {
+                    // Both whole before either is added (copying the asset may throw); the adds
+                    // only move them into the room reserved above.
+                    Texture record{asset, static_cast<std::uint32_t>(texture.width()),
+                                   static_cast<std::uint32_t>(texture.height()),
+                                   static_cast<std::uint32_t>(texture.levels.size())};
+                    PendingTexture pixels{std::move(texture), {}};
+                    textures_.push_back(std::move(record));
+                    pending.push_back(std::move(pixels));
+                    entry->second = static_cast<std::uint32_t>(textures_.size() - 1);
+                    return entry->second;
+                }
+            } catch (const std::exception& e) {
+                // Whatever the loader throws, out of memory included, costs one painting its
+                // image, not the scene.
+                reason = e.what();
             }
-        } catch (const std::exception& e) {
-            // Whatever the loader throws, out of memory included, costs one painting its image,
-            // not the scene.
-            reason = e.what();
         }
-        problems_.push_back({asset, reason});
+        problems_.push_back({asset, std::move(reason)});
         return no_texture;
     };
     material_data_.reserve(world.materials.size());

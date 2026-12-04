@@ -12,8 +12,10 @@
 // the mesh's own first vertex, into one index buffer; MeshRange says where each mesh lies, so
 // an instance draws with vkCmdDrawIndexed(index_count, 1, first_index, vertex_offset, i). The
 // pipelines have no vertex input (pipeline.hpp): shaders read the buffers through their device
-// addresses, with scalar layout (C++ packing, as the structs below are written), and SV_VertexID
-// is the index into the mesh, the device enabling shaderDrawParameters (device.hpp).
+// addresses, with scalar layout (C++ packing, as the structs below are written). As each draw's
+// vertexOffset is its mesh's first vertex and its firstInstance its instance's index,
+// SV_VulkanVertexID (VertexIndex, base included) is the vertex in the whole buffer and
+// SV_VulkanInstanceID the instance (shaders/standard.slang).
 //
 // Units and colours are the world's: metres, linear Rec. 709. Values that were doubles in the
 // world are floats here, rounded to nearest.
@@ -24,8 +26,8 @@
 // texture is in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL and every write is visible to the
 // shader, index and copy reads of later commands on the device's queue.
 
-// world and assets types appear below and gpu does not export those modules: a user of this
-// header declares them itself, as it does to compile a world.
+// world and assets types appear below: gpu exports those modules (libs/gpu/CMakeLists.txt), so a
+// user of this header needs only cs::gpu.
 #include <cs/assets/texture.hpp>
 #include <cs/core/image.hpp>
 #include <cs/gpu/device.hpp>
@@ -158,7 +160,8 @@ class Scene {
     // can allocate as one buffer, or when it has not finished within a minute (the exception
     // leaves once the GPU has finished with it, or the device is lost). Nothing is left
     // allocated when it throws. An image the loader cannot give, or the device cannot hold, is
-    // not an error: see problems().
+    // not an error: see problems(). Nor is a device that cannot sample RGBA16F at all: every
+    // image is then a problem.
     Scene(const Device& device, const world::World& world, const TextureLoader& load_texture);
     // Frees everything at once: every submission that reads the scene must have finished.
     // Destroy it before its Device.
