@@ -35,6 +35,7 @@ struct PaintingMaterial {
         // The paint's own highlight. Set it to 0 under a coat: the paint/varnish boundary is
         // index-matched, and leaving it on adds a false second highlight.
         double specular_weight = 1.0; // [OpenPBR]
+        bool operator==(const Base&) const = default;
     } base;
 
     // Varnish.
@@ -44,6 +45,7 @@ struct PaintingMaterial {
         // 1.5 in the real-time tier, as glTF fixes it. Darkening is always off: the photograph
         // already shows the varnish's saturation and yellowing.
         double ior = 1.52; // [C]
+        bool operator==(const Coat&) const = default;
     } coat;
 
     // Gilding, inside a mask.
@@ -52,6 +54,7 @@ struct PaintingMaterial {
         glm::dvec3 f0{1.059, 0.773, 0.307};        // [C] gold, reflectance at normal incidence
         glm::dvec3 edge_tint{1.001, 0.985, 0.523}; // [C] gold, at grazing angles
         double roughness = 0.21;                   // [C] burnished; oil-gilt is 0.29
+        bool operator==(const Metal&) const = default;
     } metal;
 
     // Pastel and charcoal.
@@ -59,6 +62,7 @@ struct PaintingMaterial {
         double weight = 0.0;
         glm::dvec3 color{1.0};  // [OpenPBR]
         double roughness = 0.5; // [OpenPBR]
+        bool operator==(const Fuzz&) const = default;
     } fuzz;
 
     // A thin-walled glass sheet in front of the work, part of the frame. The lux meter reads
@@ -69,7 +73,11 @@ struct PaintingMaterial {
         // 1 for plain glass; 0.12 [C] for anti-reflective glass, under 1% reflectance.
         double reflectance_scale = 1.0;
         glm::dvec3 transmittance{0.89}; // [C] float glass, a vendor figure; slightly green
+        bool operator==(const Glazing&) const = default;
     } glazing;
+
+    // Equal when every parameter of every layer is, including those of layers that are off.
+    bool operator==(const PaintingMaterial&) const = default;
 };
 
 // The BRDF of a painting's surface at one point, built from its material. The engine makes one

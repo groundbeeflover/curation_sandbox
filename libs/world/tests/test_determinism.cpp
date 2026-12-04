@@ -2,7 +2,8 @@
 
 // The same document always compiles to the same world (#61): equal worlds from two compiles, in a
 // fixed order by entity id; images named by asset hash and extension, never loaded; and the world's
-// ids, which trace every result back to the document's entities.
+// ids, which trace every result back to the document's entities. And equality itself (#139): a
+// change to any one value of a mesh, a painting's material or a spot makes two worlds unequal.
 
 #include "world_checks.hpp"
 
@@ -10,6 +11,10 @@
 #include <cs/doc/document.hpp>
 #include <cs/doc/project_io.hpp>
 #include <cs/doc/work.hpp>
+#include <cs/geom/mesh.hpp>
+#include <cs/light/distribution.hpp>
+#include <cs/light/luminaire.hpp>
+#include <cs/material/painting_material.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -17,9 +22,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -234,4 +242,178 @@ TEST_CASE("ids: the world's ids are the document's, in the document's order", "[
     // Byte by byte, as the document orders its ids.
     CHECK(id(gallery_text) < id(chart_text));
     CHECK(id("01a1cd0d-dbff-7000-8000-000000000001") < id(gallery_text));
+}
+
+namespace {
+
+// The skeleton's world with its one light rebuilt around a spot of these values, made afresh:
+// two calls with equal values give lights that share nothing but equal values.
+World with_spot(const World& world, double lumens, double beam_angle_rad, double field_angle_rad) {
+    World copy = world;
+    REQUIRE(copy.lights.size() == 1);
+    Light& light = copy.lights.front();
+    const glm::dvec3 position_m = light.luminaire.position_m();
+    const glm::dvec3 aim_point_m = position_m + light.luminaire.axis();
+    auto spot =
+        std::make_shared<const cs::light::GenericSpot>(lumens, beam_angle_rad, field_angle_rad);
+    light.luminaire = cs::light::Luminaire(position_m, aim_point_m, spot);
+    light.spot = spot;
+    return copy;
+}
+
+cs::material::PaintingMaterial& painting_parameters(World& world) {
+    for (Material& material : world.materials) {
+        if (auto* surface = std::get_if<PaintingSurface>(&material)) {
+            return surface->parameters;
+        }
+    }
+    FAIL("the world has no painting surface");
+    throw std::logic_error("unreachable");
+}
+
+} // namespace
+
+TEST_CASE("equality: changing any value of a mesh makes worlds unequal", "[world]") {
+    const World original = compile(skeleton());
+    REQUIRE_FALSE(original.meshes.empty());
+    REQUIRE_FALSE(original.meshes.front().positions.empty());
+    World changed = original;
+    cs::geom::Mesh& mesh = changed.meshes.front();
+    SECTION("a position") {
+        mesh.positions.back().z += 1e-6;
+    }
+    SECTION("a normal") {
+        mesh.normals.back() = -mesh.normals.back();
+    }
+    SECTION("a uv") {
+        mesh.uvs.back().x += 1e-6;
+    }
+    SECTION("an index") {
+        std::swap(mesh.indices[0], mesh.indices[1]);
+    }
+    CHECK_FALSE(changed == original);
+    CHECK(changed != original);
+}
+
+TEST_CASE("equality: changing any parameter of a painting's material makes worlds unequal",
+          "[world]") {
+    const World original = compile(skeleton());
+    World changed = original;
+    cs::material::PaintingMaterial& p = painting_parameters(changed);
+    SECTION("base colour") {
+        p.base.color.g += 0.01;
+    }
+    SECTION("base roughness") {
+        p.base.roughness += 0.01;
+    }
+    SECTION("base specular weight") {
+        p.base.specular_weight = 0.0;
+    }
+    SECTION("coat weight") {
+        p.coat.weight = 1.0;
+    }
+    SECTION("coat roughness") {
+        p.coat.roughness += 0.01;
+    }
+    SECTION("coat ior") {
+        p.coat.ior = 1.5;
+    }
+    SECTION("metal weight") {
+        p.metal.weight = 1.0;
+    }
+    SECTION("metal f0") {
+        p.metal.f0.b += 0.01;
+    }
+    SECTION("metal edge tint") {
+        p.metal.edge_tint.r -= 0.01;
+    }
+    SECTION("metal roughness") {
+        p.metal.roughness = 0.29;
+    }
+    SECTION("fuzz weight") {
+        p.fuzz.weight = 1.0;
+    }
+    SECTION("fuzz colour") {
+        p.fuzz.color.r = 0.5;
+    }
+    SECTION("fuzz roughness") {
+        p.fuzz.roughness += 0.01;
+    }
+    SECTION("glazing present") {
+        p.glazing.present = !p.glazing.present;
+    }
+    SECTION("glazing ior") {
+        p.glazing.ior = 1.5;
+    }
+    SECTION("glazing reflectance scale") {
+        p.glazing.reflectance_scale = 0.12;
+    }
+    SECTION("glazing transmittance") {
+        p.glazing.transmittance.g += 0.01;
+    }
+    CHECK_FALSE(changed == original);
+}
+
+TEST_CASE("equality: lights compare their spots by value, not by address", "[world]") {
+    const World original = compile(skeleton());
+    REQUIRE(original.lights.size() == 1);
+    const auto& spot = *original.lights.front().spot;
+    const double lumens = spot.total_lumens();
+    const double beam_rad = spot.beam_angle_rad();
+    const double field_rad = spot.field_angle_rad();
+
+    const World reference = with_spot(original, lumens, beam_rad, field_rad);
+    REQUIRE(reference.lights.front().spot != original.lights.front().spot);
+
+    SECTION("equal values in separate objects are equal") {
+        CHECK(with_spot(original, lumens, beam_rad, field_rad) == reference);
+    }
+    SECTION("other lumens") {
+        CHECK_FALSE(with_spot(original, lumens * 0.5, beam_rad, field_rad) == reference);
+    }
+    SECTION("another beam angle") {
+        CHECK_FALSE(with_spot(original, lumens, beam_rad * 0.9, field_rad) == reference);
+    }
+    SECTION("another field angle") {
+        CHECK_FALSE(with_spot(original, lumens, beam_rad, field_rad * 1.1) == reference);
+    }
+}
+
+TEST_CASE("equality: changing any member of a light makes worlds unequal", "[world]") {
+    // Light::operator== is written out (world.hpp), so each member has a section of its own, and
+    // the spot and the luminaire's distribution, which compile makes the same object, are changed
+    // one at a time so that neither comparison hides the other.
+    const World original = compile(skeleton());
+    REQUIRE(original.lights.size() == 1);
+    const auto& spot = *original.lights.front().spot;
+    const World reference =
+        with_spot(original, spot.total_lumens(), spot.beam_angle_rad(), spot.field_angle_rad());
+    World changed = reference;
+    Light& light = changed.lights.front();
+    const glm::dvec3 position_m = light.luminaire.position_m();
+    const glm::dvec3 aim_point_m = position_m + light.luminaire.axis();
+    const auto other_spot = std::make_shared<const cs::light::GenericSpot>(
+        spot.total_lumens() * 0.5, spot.beam_angle_rad(), spot.field_angle_rad());
+
+    SECTION("the entity") {
+        light.entity = id(early_spot_text);
+    }
+    SECTION("the colour temperature") {
+        light.colour_temperature_k += 1.0;
+    }
+    SECTION("the luminaire's position") {
+        light.luminaire =
+            cs::light::Luminaire(position_m + glm::dvec3{0.0, 0.0, -0.01}, aim_point_m, light.spot);
+    }
+    SECTION("the luminaire's aim") {
+        light.luminaire =
+            cs::light::Luminaire(position_m, aim_point_m + glm::dvec3{0.1, 0.0, 0.0}, light.spot);
+    }
+    SECTION("only the spot") {
+        light.spot = other_spot;
+    }
+    SECTION("only the luminaire's distribution") {
+        light.luminaire = cs::light::Luminaire(position_m, aim_point_m, other_spot);
+    }
+    CHECK_FALSE(changed == reference);
 }

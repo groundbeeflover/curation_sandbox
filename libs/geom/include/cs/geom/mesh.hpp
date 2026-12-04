@@ -30,6 +30,10 @@ struct Mesh {
     std::vector<glm::dvec3> normals;    // unit length; one per position
     std::vector<glm::dvec2> uvs;        // one per position
     std::vector<std::uint32_t> indices; // three per triangle, into positions
+
+    // Equal when every member is, element by element. Coordinates compare as numbers: -0.0
+    // equals 0.0, and a NaN equals nothing.
+    bool operator==(const Mesh&) const = default;
 };
 
 // Adds the vertices and triangles of `from` to `to`. Throws std::invalid_argument, leaving `to`

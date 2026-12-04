@@ -16,6 +16,8 @@
 
 namespace cs::light {
 
+class GenericSpot;
+
 class Distribution {
   public:
     virtual ~Distribution() = default;
@@ -27,10 +29,23 @@ class Distribution {
     // All the light the fixture emits, in lumens: intensity_cd integrated over the sphere.
     virtual double total_lumens() const = 0;
 
+    // Whether other is the same kind of distribution with equal values, so that it gives the
+    // same intensity in every direction: a comparison of values, not of addresses, for
+    // Luminaire's operator==. Every distribution of this module overrides it; one that does not
+    // is the same only as itself.
+    virtual bool same_as(const Distribution& other) const { return this == &other; }
+
   protected:
     Distribution() = default;
     Distribution(const Distribution&) = default;
     Distribution& operator=(const Distribution&) = default;
+
+  private:
+    // A distribution has no values of its own. This lets the distributions of this module
+    // default their operator==, which compares base classes too, without letting two
+    // Distributions of any kinds compare equal through it: only they may call it.
+    friend class GenericSpot;
+    bool operator==(const Distribution&) const = default;
 };
 
 // A generic spotlight, defined by what a datasheet gives: lumens, beam angle and field angle
@@ -78,6 +93,15 @@ class GenericSpot final : public Distribution {
     double peak_intensity_cd() const { return peak_cd_; }
     double beam_angle_rad() const { return beam_angle_rad_; }
     double field_angle_rad() const { return field_angle_rad_; }
+
+    bool same_as(const Distribution& other) const override {
+        const auto* spot = dynamic_cast<const GenericSpot*>(&other);
+        return spot != nullptr && *this == *spot;
+    }
+
+    // Equal when every value is, those derived from the three given included. Angles and lumens
+    // compare as numbers: -0.0 equals 0.0.
+    bool operator==(const GenericSpot&) const = default;
 
   private:
     // The intensity as a fraction of the peak, theta radians from the axis.

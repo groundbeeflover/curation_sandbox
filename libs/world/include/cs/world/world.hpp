@@ -50,6 +50,7 @@ struct LambertMaterial {
 struct PaintingSurface {
     material::PaintingMaterial parameters;
     std::optional<AssetRef> image; // absent: no photograph yet
+    bool operator==(const PaintingSurface&) const = default;
 };
 
 using Material = std::variant<LambertMaterial, PaintingSurface>;
@@ -133,6 +134,11 @@ struct Light {
     std::shared_ptr<const light::GenericSpot> spot;
 
     double colour_temperature_k = 3000.0;
+
+    // Equal when every member is, the spot by value (GenericSpot's operator==), not by address:
+    // lights compiled apart from equal values are equal. Written out, because a defaulted
+    // operator== would compare the spots' addresses; a member added here must be added to it.
+    bool operator==(const Light& other) const;
 };
 
 // ---- Cameras ---------------------------------------------------------------------------------
@@ -171,10 +177,11 @@ struct World {
     std::vector<Light> lights;
     std::vector<Camera> cameras;
     std::vector<Problem> problems;
-};
 
-// Equal when every value is the same, bit for bit; lights are equal when their position, axes,
-// distribution (as a generic spot: lumens, beam and field angles) and colour temperature are.
-bool operator==(const World& a, const World& b);
+    // Equal when every member is, element by element, each type through its own operator==:
+    // meshes, materials and lights by value, a light's distribution included. Numbers compare as
+    // numbers, not bit patterns: -0.0 equals 0.0 and a NaN equals nothing, not even itself.
+    bool operator==(const World&) const = default;
+};
 
 } // namespace cs::world
