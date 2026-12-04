@@ -95,18 +95,36 @@ not listed.
 
 ### How the ports are built
 
-`vcpkg-configuration.json` puts the overlay triplets in `triplets/` before vcpkg's own. The only
-one, `x64-windows.cmake`, is vcpkg's `x64-windows` plus `/Ob2` in Embree's debug flags.
+`vcpkg-configuration.json` puts the overlay triplets in `triplets/` before vcpkg's own:
+`x64-linux.cmake` and `x64-windows.cmake`, which are vcpkg's triplets of the same names with one
+change. **Embree and Slang (`embree`, `shader-slang`) are release-only**: vcpkg builds them with
+`VCPKG_BUILD_TYPE release`, and every other port in debug and release as before.
 
-- **Why:** vcpkg compiles every port's debug configuration with `/Ob0`, which leaves Embree's
-  per-ISA SIMD helpers out of line. The linker then keeps their SSE2 copies, which Embree's
-  AVX-512 kernels call and crash in, on a CPU with AVX-512 (M1-46, #168). Linux needs nothing:
-  GCC and Clang always inline Embree's `__forceinline`.
-- **Cost:** a change to a triplet changes the ABI hash of every package built with it, so the
-  Windows jobs rebuild them all once, Embree taking one to two hours. Each CI cache key hashes
-  its job's triplet, so ci.yml saves the rebuilt packages. gpu.yml's Windows job only restores
-  them and stops at 45 minutes: rerun it once ci.yml's Windows job has saved them, in the pull
-  request and again on main after the merge.
+- **Why:** Embree is nearly all of a cold build of the ports, and its debug half costs as much as
+  its release half: on this project's development machine (16 threads, Linux) a cold build of
+  Embree alone took @BEFORE@ in debug and release and @AFTER@ in release only. On the Windows
+  runner, where minutes count double, the two took about 2.3 hours. Slang's port downloads
+  release binaries, so release-only only stops it copying them into `debug/`.
+- **Debug builds** link the release Embree: its CMake package names only a Release
+  configuration, which CMake uses for every configuration. On Linux Embree is a static library
+  with a C interface, and the debug preset's sanitizers need nothing from it. On Windows Embree
+  is a DLL, and vcpkg's toolchain copies a debug executable's DLLs from
+  `vcpkg_installed/x64-windows/debug/bin` only, so `triplets/post-portfile/debug-dlls.cmake` puts
+  a copy of the release DLL there. A release DLL in a debug program is safe because Embree's
+  interface is C: no C++ object, allocation or iterator crosses it, so the debug and release C
+  runtimes never meet. Slang is a build tool, run from `tools/` and never linked.
+- **Gone with Embree's debug build:** `x64-windows.cmake` used to add `/Ob2` to Embree's debug
+  flags. vcpkg compiles every port's debug configuration with `/Ob0`, which left Embree's per-ISA
+  SIMD helpers out of line; the linker then kept their SSE2 copies, which Embree's AVX-512
+  kernels called and crashed in, on a CPU with AVX-512 (M1-46, #168). If Embree's debug build
+  ever comes back on Windows, so must that flag. Linux never needed it: GCC and Clang always
+  inline Embree's `__forceinline`.
+- **Cost:** a change to a triplet, or to a file in `triplets/post-portfile/`, changes the ABI hash
+  of every package built with it, so the CI jobs rebuild them all once, Embree taking about an
+  hour on Windows. Each ci.yml cache key hashes its job's triplet and `triplets/post-portfile/`,
+  so ci.yml saves the rebuilt packages. gpu.yml's Windows job only restores them and stops at 45
+  minutes: rerun it once ci.yml's Windows job has saved them, in the pull request and again on
+  main after the merge.
 
 ## Vendored
 
