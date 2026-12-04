@@ -134,6 +134,18 @@ class Reach {
             add(point, track.height_m);
         }
     }
+    // The corners of a box hung on a wall: size_m across, centred on the origin of its own
+    // coordinates, from its back (z = 0) to depth_m in front, taken to the world by transform.
+    void add_box(const glm::dmat4& transform, glm::dvec2 size_m, double depth_m) {
+        for (const double u : {-0.5, 0.5}) {
+            for (const double v : {-0.5, 0.5}) {
+                for (const double w : {0.0, 1.0}) {
+                    add(glm::dvec3(transform *
+                                   glm::dvec4(u * size_m.x, v * size_m.y, w * depth_m, 1.0)));
+                }
+            }
+        }
+    }
 
     bool beyond() const { return beyond_; }
     bool far() const { return far_; }
@@ -283,11 +295,12 @@ class Compiler {
         const double depth_m =
             std::max(work->form.depth_m.value_or(0.0), min_face_offset_m - on_wall->stand_off_m);
         const geom::FlatWork flat{work->form.width_m, work->form.height_m, depth_m};
-        // The wall's ends first: geom refuses a wall that is not finite.
-        Reach reach;
-        reach.add(*wall_entity->wall);
-        if (reach.beyond()) {
-            within_extent(id, reach, "the wall the work hangs on");
+        // The wall's ends first: geom refuses a wall that is not finite. Only for the limit: a
+        // long wall's far end says nothing of the light on a work near the origin.
+        Reach wall_reach;
+        wall_reach.add(*wall_entity->wall);
+        if (wall_reach.beyond()) {
+            within_extent(id, wall_reach, "the wall the work hangs on");
             return;
         }
         glm::dmat4 transform;
@@ -299,15 +312,8 @@ class Compiler {
             problem(id, std::string("the work cannot be hung: ") + error.what());
             return;
         }
-        // The corners of the work's back and face.
-        for (const double u : {-0.5, 0.5}) {
-            for (const double v : {-0.5, 0.5}) {
-                for (const double w : {0.0, 1.0}) {
-                    reach.add(glm::dvec3(transform * glm::dvec4(u * flat.width_m, v * flat.height_m,
-                                                                w * flat.depth_m, 1.0)));
-                }
-            }
-        }
+        Reach reach;
+        reach.add_box(transform, {flat.width_m, flat.height_m}, flat.depth_m);
         if (!within_extent(id, reach, "the work")) {
             return;
         }
@@ -365,6 +371,14 @@ class Compiler {
                             error.what());
             return;
         }
+        // A framing's width may be any positive number. Only for the limit: the work's own
+        // corners have given any warning.
+        Reach reach;
+        reach.add_box(transform, sight_m + 2.0 * frame.member_width_m, frame.depth_m);
+        if (reach.beyond()) {
+            within_extent(id, reach, "the frame");
+            return;
+        }
         LambertMaterial finish{glm::dvec3(default_frame.albedo)};
         if (framing.colour) {
             // The document allows any colour of at least 0; a surface reflects at most all the
@@ -408,6 +422,10 @@ class Compiler {
             FixturePosition position;
             position.point_m =
                 glm::dvec3(to_glm(on_ceiling->position_m), room->room->ceiling_height_m);
+            // A room out of reach is left out, and so is what is in its ceiling.
+            for (const doc::Vec2& p : room->room->outline_m) {
+                position.reach.add(p, room->room->ceiling_height_m);
+            }
             position.reach.add(position.point_m);
             return position;
         }
@@ -501,9 +519,15 @@ class Compiler {
                 problem(id, "the luminaire aims at an entity that has no position in the world");
                 return;
             }
-            Reach reach = position->reach;
-            reach.add(*aim);
-            if (!within_extent(id, reach, "the luminaire")) {
+            // The aim point only for the limit: the light leaves from the luminaire, and what it
+            // falls on far away gives its own warning.
+            Reach aim_reach;
+            aim_reach.add(*aim);
+            if (aim_reach.beyond()) {
+                within_extent(id, aim_reach, "the point the luminaire aims at");
+                return;
+            }
+            if (!within_extent(id, position->reach, "the luminaire")) {
                 return;
             }
             auto spot = std::make_shared<const light::GenericSpot>(lumens, type->beam_angle_rad,

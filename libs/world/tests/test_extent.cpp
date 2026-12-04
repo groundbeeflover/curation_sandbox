@@ -382,3 +382,51 @@ TEST_CASE("extent: the skeleton moved by (900, 900, 0) m compiles whole, 900 m a
     CHECK_THAT(far.cameras.front().position_m,
                VecWithin(near.cameras.front().position_m + by, tolerance_m));
 }
+
+TEST_CASE("extent: what depends on an entity out of reach, and what does not", "[world]") {
+    // From the code review of #210: the frame, a ceiling's fixtures and an aim point follow their
+    // host or target; a long wall's far end does not make a work near the origin far.
+    auto data = skeleton_data();
+
+    SECTION("a frame 1e200 m wide is left out; the work is shown unframed") {
+        entity(data, chart_text).framing->width_m = 1e200;
+        const World world = compile(accepted(data));
+        check_well_formed(world);
+        check_one_beyond_problem(world, chart_text);
+        CHECK(contains(world.problems.front().reason, "frame"));
+        const Exhibit& chart = the_exhibit(world, id(chart_text));
+        CHECK_FALSE(chart.frame_instance.has_value());
+        CHECK(instances_of(world, id(chart_text), Part::frame).empty());
+        CHECK(world.lights.size() == 1);
+    }
+    SECTION("a spot in the ceiling of a room out of reach is left out with it") {
+        entity(data, gallery_text).room->outline_m[2].x = 1001.0;
+        entity(data, spot_text).placement =
+            doc::OnCeiling{.room = uuid(gallery_text), .position_m = {2.0, 2.0}};
+        const World world = compile(accepted(data));
+        CHECK(has_beyond_problem(world, gallery_text));
+        CHECK(has_beyond_problem(world, spot_text));
+        CHECK(world.lights.empty());
+    }
+    SECTION("a spot aimed at a viewpoint at 1e300 m says that its aim point is out of reach") {
+        entity(data, viewpoint_text).viewpoint->position_m = {1e300, 3.0, 1.6};
+        entity(data, spot_text).luminaire->aim = doc::AimAtEntity{.target = uuid(viewpoint_text)};
+        const World world = compile(accepted(data));
+        CHECK(world.lights.empty());
+        REQUIRE(has_beyond_problem(world, spot_text));
+        for (const auto& problem : world.problems) {
+            if (problem.entity == id(spot_text)) {
+                CAPTURE(problem.reason);
+                CHECK(contains(problem.reason, "aims at"));
+            }
+        }
+    }
+    SECTION("a wall running out to 150 m warns, the work hung near the origin on it does not") {
+        // Face A runs from the wall's end, at x = 6, so the chart still hangs at x = 3.
+        entity(data, wall_a_text).wall->start_m = {-150.0, -0.05};
+        const World world = compile(accepted(data));
+        REQUIRE(world.problems.size() == 1);
+        CHECK(has_far_problem(world, wall_a_text));
+        CHECK(world.exhibits.size() == 1);
+    }
+}

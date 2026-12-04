@@ -59,11 +59,12 @@ inline constexpr double min_face_offset_m = 0.001;
 
 // How far from the origin compile places things, on any axis (M2-52). An entity is built from
 // points: a room's outline at its floor and ceiling heights, a wall's or track's ends at their
-// heights, a work's corners and the ends of the wall it hangs on, a luminaire's position, aim
-// point and host (wall, track or ceiling position), a viewpoint's position. One with a point
-// beyond max_extent_m, or not finite, is left out with a problem; what hangs on such a wall or
-// track is left out too. One with a point beyond far_extent_m is built, with a problem warning
-// that the lux near its surfaces may be wrong. The physics reviewer's numbers (#210): [C]
+// heights, a work's corners, a luminaire's position, a viewpoint's position. One with a point
+// beyond max_extent_m, or not finite, is left out with a problem, and so is what hangs on such a
+// wall or track, sits in such a room's ceiling, or aims at such a point; a frame beyond it is
+// left out and its work shown unframed. One with a point of its own beyond far_extent_m is
+// built, with a problem warning that the lux near its surfaces may be wrong. The physics reviewer's
+// numbers (#210): [C]
 // - max_extent_m: the GPU stores world-space vertices as floats, whose spacing is 0.061 mm at
 //   1 km, a sixteenth of min_face_offset_m, but 0.98 mm at 10 km, where a work and its wall
 //   fight in depth. Embree's rays are floats too, and refuse coordinates near their range.
