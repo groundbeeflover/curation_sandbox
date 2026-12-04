@@ -13,12 +13,15 @@
 #include <cs/geom/painting.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <glm/geometric.hpp>
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -35,6 +38,9 @@ namespace doc = cs::doc;
 namespace geom = cs::geom;
 
 namespace {
+
+constexpr double pi = std::numbers::pi;
+constexpr double not_a_number = std::numeric_limits<double>::quiet_NaN();
 
 // Whether the point lies inside the polygon in plan, by the even-odd rule: a horizontal ray from
 // it crosses the outline an odd number of times. Used only for points a centimetre off an edge.
@@ -266,4 +272,246 @@ TEST_CASE("problems: are ordered by entity id, whatever kind of entity they come
     REQUIRE(world.problems.size() == 2);
     CHECK(world.problems[0].entity == id(early_spot_text));
     CHECK(world.problems[1].entity == id(gallery_text));
+}
+
+// ---- Light and camera values beyond what the renderers hold (M2-52, #210) ---------------------
+
+TEST_CASE("problems: a luminaire of more than a million lumens is left out", "[world]") {
+    // The GPU keeps a spot's peak intensity as a float; the limits keep it far below 3.4e38 cd.
+    // The lumens that count are the fixture type's times the dimming.
+    auto data = skeleton_data();
+    auto& type = data.library.fixture_types.at("generic-spot-800");
+    auto& luminaire = *entity(data, spot_text).luminaire;
+    type.flux_lm = 2e6;
+
+    SECTION("2e6 lm dimmed to 0.6: 1.2e6 lm") {
+        luminaire.dimming = 0.6;
+        const World world = compile(accepted(data));
+        CHECK(world.lights.empty());
+        REQUIRE(world.problems.size() == 1);
+        CHECK(world.problems.front().entity == id(spot_text));
+    }
+    SECTION("2e6 lm dimmed to 0.5: 1e6 lm, the limit itself") {
+        luminaire.dimming = 0.5;
+        const World world = compile(accepted(data));
+        REQUIRE(world.lights.size() == 1);
+        CHECK(world.lights.front().spot->total_lumens() == 1e6);
+        CHECK(world.problems.empty());
+    }
+}
+
+TEST_CASE("problems: a fixture type whose beam is narrower than 0.01 rad is left out", "[world]") {
+    auto data = skeleton_data();
+    auto& type = data.library.fixture_types.at("generic-spot-800");
+
+    SECTION("0.0099 rad") {
+        type.beam_angle_rad = 0.0099;
+        const World world = compile(accepted(data));
+        CHECK(world.lights.empty());
+        REQUIRE(world.problems.size() == 1);
+        CHECK(world.problems.front().entity == id(spot_text));
+    }
+    SECTION("0.01 rad, the limit itself, at a million lumens: the peak stays far below a float's "
+            "range") {
+        type.beam_angle_rad = 0.01;
+        type.field_angle_rad = 0.01;
+        type.flux_lm = 1e6;
+        const World world = compile(accepted(data));
+        REQUIRE(world.lights.size() == 1);
+        CHECK(world.problems.empty());
+        // A uniform cone of 0.01 rad: 1e6 / (2 pi (1 - cos 0.005)) = 1.27e10 cd.
+        CHECK(world.lights.front().spot->peak_intensity_cd() < 1e11);
+    }
+}
+
+TEST_CASE("problems: a colour temperature outside 1667 to 25000 K is shown at the nearest end",
+          "[world]") {
+    // cs::cct_to_linear_rgb follows the Planckian locus only over that range and clamps outside
+    // it; compile clamps first, so that the world says what is shown, and says so.
+    auto data = skeleton_data();
+    auto& type = data.library.fixture_types.at("generic-spot-800");
+    auto& luminaire = *entity(data, spot_text).luminaire;
+    double expected_k = 0.0;
+    bool expect_problem = true;
+    SECTION("the fixture type's, below") {
+        type.colour_temperature_k = 1000.0;
+        expected_k = 1667.0;
+    }
+    SECTION("the fixture type's, above") {
+        type.colour_temperature_k = 40000.0;
+        expected_k = 25000.0;
+    }
+    SECTION("the luminaire's own, below") {
+        luminaire.colour_temperature_k = 1.0;
+        expected_k = 1667.0;
+    }
+    SECTION("the luminaire's own, above") {
+        luminaire.colour_temperature_k = 1e300;
+        expected_k = 25000.0;
+    }
+    SECTION("the ends themselves: no problem") {
+        const bool low = GENERATE(true, false);
+        luminaire.colour_temperature_k = low ? 1667.0 : 25000.0;
+        expected_k = low ? 1667.0 : 25000.0;
+        expect_problem = false;
+    }
+    const World world = compile(accepted(data));
+    REQUIRE(world.lights.size() == 1);
+    CHECK(world.lights.front().colour_temperature_k == expected_k);
+    if (expect_problem) {
+        REQUIRE(world.problems.size() == 1);
+        CHECK(world.problems.front().entity == id(spot_text));
+    } else {
+        CHECK(world.problems.empty());
+    }
+}
+
+TEST_CASE("problems: a viewpoint with an impossible field of view or exposure is left out",
+          "[world]") {
+    // The loader refuses a field of view outside (0, pi) but accepts any finite ev100; a document
+    // built in code is not checked at all, so these are compiled as they are.
+    auto data = skeleton_data();
+    auto& viewpoint = *entity(data, viewpoint_text).viewpoint;
+
+    SECTION("a field of view of 0, pi, below 0 or NaN") {
+        viewpoint.field_of_view_rad = GENERATE(0.0, pi, -0.5, 4.0, not_a_number);
+    }
+    SECTION("an ev100 below -10, above 30, or NaN") {
+        viewpoint.ev100 = GENERATE(-10.5, 30.5, -1e300, not_a_number);
+    }
+    SECTION("a direction that is not finite") {
+        if (GENERATE(true, false)) {
+            viewpoint.yaw_rad = not_a_number;
+        } else {
+            viewpoint.pitch_rad = std::numeric_limits<double>::infinity();
+        }
+    }
+    const doc::Document document(data);
+    World world;
+    REQUIRE_NOTHROW(world = compile(document));
+    CHECK(world.cameras.empty());
+    REQUIRE(world.problems.size() == 1);
+    CHECK(world.problems.front().entity == id(viewpoint_text));
+    CHECK(compile(document) == world); // nothing NaN reached the world
+}
+
+TEST_CASE("problems: a viewpoint at the ends of the ranges is compiled", "[world]") {
+    auto data = skeleton_data();
+    auto& viewpoint = *entity(data, viewpoint_text).viewpoint;
+    viewpoint.ev100 = GENERATE(-10.0, 30.0);
+    viewpoint.field_of_view_rad = GENERATE(1e-6, std::numbers::pi - 1e-6);
+    const World world = compile(accepted(data));
+    CHECK(world.cameras.size() == 1);
+    CHECK(world.problems.empty());
+}
+
+// ---- The problems no other test provokes ------------------------------------------------------
+
+TEST_CASE("problems: an exhibit placed other than on a wall is left out", "[world]") {
+    auto data = skeleton_data();
+    entity(data, chart_text).placement =
+        doc::OnFloor{.room = uuid(gallery_text), .position_m = {3.0, 2.0}};
+    const World world = compile(accepted(data));
+    CHECK(world.exhibits.empty());
+    CHECK(instances_of(world, id(chart_text), Part::painting).empty());
+    REQUIRE_FALSE(world.problems.empty());
+    CHECK(world.problems.front().entity == id(chart_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("hung on a wall") != std::string::npos);
+}
+
+TEST_CASE("problems: an exhibit whose work or wall is not in the document is left out", "[world]") {
+    auto data = skeleton_data();
+    SECTION("its work is not in the document") {
+        entity(data, chart_text).exhibit->work = uuid("01a1cd0d-dc00-7000-8000-0000000000ff");
+    }
+    SECTION("its wall is not in the document") {
+        std::get<doc::OnWall>(*entity(data, chart_text).placement).wall =
+            uuid("01a1cd0d-dc00-7000-8000-0000000000ff");
+    }
+    SECTION("its 'wall' is an entity with no Wall") {
+        std::get<doc::OnWall>(*entity(data, chart_text).placement).wall = uuid(track_text);
+    }
+    const doc::Document document(data);
+    World world;
+    REQUIRE_NOTHROW(world = compile(document));
+    CHECK(world.exhibits.empty());
+    REQUIRE_FALSE(world.problems.empty());
+    CHECK(world.problems.front().entity == id(chart_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("not in the document") != std::string::npos);
+}
+
+TEST_CASE("problems: a work on a wall whose ends are one point cannot be hung", "[world]") {
+    // geom::wall_face_frame refuses a wall of no length: it has no direction. The loader refuses
+    // it too; a document built in code is not checked.
+    auto data = skeleton_data();
+    entity(data, wall_a_text).wall->end_m = entity(data, wall_a_text).wall->start_m;
+    const doc::Document document(data);
+    World world;
+    REQUIRE_NOTHROW(world = compile(document));
+    CHECK(world.exhibits.empty());
+    REQUIRE_FALSE(world.problems.empty());
+    CHECK(world.problems.front().entity == id(chart_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("cannot be hung") != std::string::npos);
+}
+
+TEST_CASE("problems: a luminaire whose fixture type is not in the library is left out", "[world]") {
+    auto data = skeleton_data();
+    entity(data, spot_text).luminaire->fixture_type = "no-such-fixture";
+    const doc::Document document(data);
+    World world;
+    REQUIRE_NOTHROW(world = compile(document));
+    CHECK(world.lights.empty());
+    REQUIRE(world.problems.size() == 1);
+    CHECK(world.problems.front().entity == id(spot_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("fixture type is not in") != std::string::npos);
+}
+
+TEST_CASE("problems: a luminaire on the floor, or with no placement, is left out", "[world]") {
+    auto data = skeleton_data();
+    auto& spot = entity(data, spot_text);
+    SECTION("on the floor") {
+        spot.placement = doc::OnFloor{.room = uuid(gallery_text), .position_m = {3.0, 2.0}};
+    }
+    SECTION("with no placement") {
+        spot.placement.reset();
+    }
+    const World world = compile(accepted(data));
+    CHECK(world.lights.empty());
+    REQUIRE(world.problems.size() == 1);
+    CHECK(world.problems.front().entity == id(spot_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("only luminaires on a track") != std::string::npos);
+}
+
+TEST_CASE("problems: a luminaire aimed at an entity with no position is left out", "[world]") {
+    // A wall is an entity but has no one point to aim at.
+    auto data = skeleton_data();
+    entity(data, spot_text).luminaire->aim = doc::AimAtEntity{.target = uuid(wall_c_text)};
+    const World world = compile(accepted(data));
+    CHECK(world.lights.empty());
+    REQUIRE(world.problems.size() == 1);
+    CHECK(world.problems.front().entity == id(spot_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("no position in the world") != std::string::npos);
+}
+
+TEST_CASE("problems: a room whose ceiling is not above its floor cannot be built", "[world]") {
+    // The loader requires the ceiling above the floor; a document built in code is not checked.
+    // An outline that is not a rectangle goes to room_walls, which refuses it.
+    auto data = skeleton_data();
+    auto& room = *entity(data, gallery_text).room;
+    room.outline_m = {{0.0, 0.0}, {6.0, 0.0}, {0.0, 4.0}};
+    room.ceiling_height_m = room.floor_height_m;
+    const doc::Document document(data);
+    World world;
+    REQUIRE_NOTHROW(world = compile(document));
+    CHECK(instances_of(world, id(gallery_text), Part::room).empty());
+    REQUIRE(world.problems.size() == 1);
+    CHECK(world.problems.front().entity == id(gallery_text));
+    CAPTURE(world.problems.front().reason);
+    CHECK(world.problems.front().reason.find("room cannot be built") != std::string::npos);
 }
