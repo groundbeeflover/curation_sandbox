@@ -482,7 +482,7 @@ friends' machines (an RTX 40-series PC and an Intel integrated laptop) to record
 | M2-34 | Wall inspector, doorways and finishes in the app | ui | feature | S | agent | M2-04, M2-03 | `libs/ui/src/features/walls_inspector.cpp`, `libs/ui/src/features/openings_dialog.cpp`, `libs/ui/tests/test_walls_inspector_ui.cpp` |
 | M2-35 | Work inspector and the Arrange menu | ui | feature | S | agent | M2-20, M2-17 | `libs/ui/src/features/work_inspector.cpp`, `libs/ui/src/features/arrange_menu.cpp`, `libs/ui/tests/test_work_inspector_ui.cpp` |
 | M2-36 | Incremental GPU scene updates | gpu | feature | M | agent | M2-24, M2-27 | `libs/gpu/src/scene.cpp`, `libs/gpu/src/scene_update.cpp`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/gpu/tests/test_scene_update.cpp` |
-| **M2-37** | Lux on every work in the app | ui | feature | S | agent | M2-28, M2-13, M1-52 | `libs/ui/src/features/lux_bridge.cpp`, `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_lux_ui.cpp`, `docs/product/screens/m2-gallery-50.png` |
+| **M2-37** | Lux on every work in the app | ui | feature | S | agent | M2-28, M2-13, M1-52, M2-57 | `libs/ui/src/features/lux_bridge.cpp`, `libs/ui/src/features/checklist_panel.cpp`, `libs/ui/src/features/lux_panel.cpp`, `libs/ui/tests/test_lux_ui.cpp`, `docs/product/screens/m2-gallery-50.png` |
 | M2-38 | Read project.json in bounded memory | doc | bug | M | agent | M2-22 | `libs/doc/src/project_io.cpp`, `libs/doc/include/cs/doc/project_io.hpp`, `libs/doc/tests/test_project_io_memory.cpp` |
 | M2-39 | Automatic exposure in the viewport | gpu | feature | M | agent | M1-22, M1-27 | `libs/gpu/include/cs/gpu/auto_exposure.hpp`, `libs/gpu/src/auto_exposure.cpp`, `libs/gpu/shaders/auto_exposure.slang`, `libs/gpu/tests/test_auto_exposure.cpp`, `libs/ui/src/features/auto_exposure.cpp`, `libs/ui/tests/test_auto_exposure_ui.cpp` |
 | M2-40 | Shrink large images to the Standard cap on import | assets | feature | M | agent | M2-32 | `libs/assets/include/cs/assets/downsample.hpp`, `libs/assets/src/downsample.cpp`, `libs/assets/tests/test_downsample.cpp`, `libs/assets/include/cs/assets/import.hpp`, `libs/assets/src/import.cpp`, `libs/assets/src/tiff.cpp`, `libs/assets/include/cs/assets/texture.hpp`, `libs/assets/src/texture.cpp` |
@@ -500,7 +500,7 @@ friends' machines (an RTX 40-series PC and an Intel integrated laptop) to record
 | M2-53 | UTF-8 paths on Windows, checked writes, EXR channels counted first | core | bug | S | agent | M1-50, M2-06 | `libs/core/include/cs/core/path_text.hpp`, `libs/core/src/path_text.cpp`, `libs/core/src/image_io.cpp`, `libs/core/src/image.cpp`, `libs/core/tests/test_path_text.cpp`, `libs/core/tests/test_image_io.cpp`, `libs/core/tests/test_image.cpp`, `libs/core/tests/test_photometry.cpp`, `libs/core/tests/data/`, `libs/doc/src/project_io.cpp`, `libs/doc/tests/test_project_paths.cpp`, `libs/assets/src/project_assets.cpp`, `libs/ui/src/project_assets_copy.cpp` |
 | M2-54 | The File menu shows file text as plain text and catches every error | ui | bug | S | agent | M1-50 | `libs/ui/src/message_box.hpp`, `libs/ui/src/message_box.cpp`, `libs/ui/src/features/file_menu.cpp`, `libs/ui/tests/test_file_menu.cpp`, `libs/ui/tests/ui_test.hpp` |
 | M2-55 | cs-render reports lux without a viewpoint; a missing golden can fail | engine | bug | S | agent | M1-31 | `apps/cs-render/main.cpp`, `apps/cs-render/common.cpp`, `apps/cs-render/common.hpp`, `apps/cs-render/golden.cpp`, `apps/cs-render/golden.hpp`, `apps/cs-render/checks.cmake`, `tests/golden/README.md`, `tests/golden/runner_checks.cmake` |
-| M2-57 | Check SPDX lines, include rules and module edges; pin ci.yml's actions | build | chore | M | agent | M2-51, M1-51, M1-50 | `scripts/check-conventions.py`, `scripts/tests/test_check_conventions.py`, `scripts/tests/test_format.py`, `scripts/check-dependencies.py`, `scripts/fetch-samples.py`, `scripts/format.py`, `scripts/github-bootstrap.py`, `scripts/ready-tasks.py`, `scripts/tests/test_check_dependencies.py`, `scripts/tests/test_fetch_samples.py`, `scripts/tests/test_github_bootstrap.py`, `scripts/tests/test_ready_tasks.py`, `.github/workflows/ci.yml`, `cmake/CsOptions.cmake`, `.claude/settings.json` |
+| M2-57 | Check SPDX lines, include rules and module edges; pin ci.yml's actions | build | chore | M | agent | M2-51, M1-51, M1-50, M2-54, M2-55, M1-52 | `scripts/check-conventions.py`, `scripts/tests/test_check_conventions.py`, `scripts/tests/test_format.py`, `scripts/check-dependencies.py`, `scripts/fetch-samples.py`, `scripts/format.py`, `scripts/github-bootstrap.py`, `scripts/ready-tasks.py`, `scripts/tests/test_check_dependencies.py`, `scripts/tests/test_fetch_samples.py`, `scripts/tests/test_github_bootstrap.py`, `scripts/tests/test_ready_tasks.py`, `.github/workflows/ci.yml`, `cmake/CsOptions.cmake`, `.claude/settings.json`, `libs/ui/tests/test_pointer_lock.cpp`, `libs/ui/src/features/lux_panel.cpp`, `cmake/CsGolden.cmake`, `.claude/skills/look/SKILL.md` |
 | M2-58 | AGENTS.md, the README and three ADRs say what is true | build | docs | S | agent | M1-31, M1-39, M1-40 | `AGENTS.md`, `README.md`, `docs/adr/0001-engine.md`, `docs/adr/0007-project-files-undo-exports.md`, `docs/adr/0010-gpu-tests-in-ci.md`, `docs/dependencies.md`, `CLAUDE.md` |
 | M2-52 | Compile keeps positions within 1 km and light values within range | world | bug | S | agent | M1-50, M1-42 | `libs/world/include/cs/world/compile.hpp`, `libs/world/src/compile.cpp`, `libs/world/tests/test_problems.cpp`, `libs/world/tests/test_extent.cpp`, `libs/light/include/cs/light/distribution.hpp`, `libs/light/src/generic_spot.cpp`, `libs/light/tests/test_generic_spot.cpp` |
 | M2-56 | gpu::Scene keeps texture indices in step and is tested with several | gpu | bug | S | agent | M1-31 | `libs/gpu/src/scene.cpp`, `libs/gpu/include/cs/gpu/scene.hpp`, `libs/gpu/include/cs/gpu/offscreen.hpp`, `libs/gpu/tests/test_scene_textures.cpp`, `tests/integration/test_standard_vs_engine.cpp` |
@@ -646,6 +646,7 @@ graph LR
   M2_27 --> M2_36
   M2_28 --> M2_37
   M2_13 --> M2_37
+  M2_57 --> M2_37
   M2_22 --> M2_38
   M2_32 --> M2_40
   M2_38 --> M2_41
@@ -664,6 +665,8 @@ graph LR
   M2_54 --> M2_48
   M2_06 --> M2_53
   M2_51 --> M2_57
+  M2_54 --> M2_57
+  M2_55 --> M2_57
   M2_58 --> M2_59
   M2_08 --> M2_60
   M2_43 --> M2_60
@@ -675,7 +678,7 @@ graph LR
   M2_55 --> M2_62
   classDef crit stroke:#b60205,stroke-width:3px
   class M2_26,M2_44,M2_61,M2_27,M2_29,M2_28,M2_37 crit
-  linkStyle 32,34,36,57,68,83 stroke:#b60205,stroke-width:3px
+  linkStyle 32,34,36,57,69,86 stroke:#b60205,stroke-width:3px
 ```
 
 Within M2 the longest chain runs from the frame and finish library through walls in the render

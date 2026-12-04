@@ -3049,7 +3049,7 @@ area = "ui"
 type = "feature"
 size = "S"
 owner = "agent"
-blocked_by = ["M2-28", "M2-13", "M1-52"]
+blocked_by = ["M2-28", "M2-13", "M1-52", "M2-57"]
 touches = ["libs/ui/src/features/lux_bridge.cpp", "libs/ui/src/features/checklist_panel.cpp", "libs/ui/src/features/lux_panel.cpp", "libs/ui/tests/test_lux_ui.cpp", "docs/product/screens/m2-gallery-50.png"]
 goal = "Every work's lux in front of the curator, kept current as they edit: the lux service of M2-28 behind the checklist and the lux panel."
 context = [
@@ -3271,12 +3271,14 @@ context = [
   "libs/gpu/include/cs/gpu/pipeline.hpp (M1-20): GraphicsPipeline, with push constants but no descriptor set layouts",
   "libs/gpu/src/standard_tier.cpp (M1-22) and libs/gpu/src/tonemap.cpp (M1-44): their hand-made pipelines",
   "Ordered after M2-26, which edits standard_tier.cpp, and before M2-43, which edits it next",
+  "pipeline.hpp:60 still says shaders read their vertices by SV_VertexID; standard.slang uses SV_VulkanVertexID, and M2-56 (#223) corrected the same words in scene.hpp but left this header, which this task rewrites (added on 3 December 2026)",
 ]
 acceptance = [
   "GraphicsPipeline takes descriptor set layouts (and keeps its push constants), and the Standard tier and ToneMapPass make their pipelines with it",
   "Nothing a test sees changes: every `-L gpu` test and golden image passes unchanged, validation clean, on lavapipe and the 780M",
   "test_pipeline.cpp: a pipeline with a descriptor set and push constants draws a known image",
   "The PR states the lines removed",
+  "pipeline.hpp names SV_VulkanVertexID (VertexIndex, base included), as scene.hpp does, and nowhere SV_VertexID",
 ]
 out_of_scope = ["Compute pipelines", "Pipeline caches"]
 verification = [
@@ -3614,8 +3616,8 @@ area = "build"
 type = "chore"
 size = "M"
 owner = "agent"
-blocked_by = ["M2-51", "M1-51", "M1-50"]
-touches = ["scripts/check-conventions.py", "scripts/tests/test_check_conventions.py", "scripts/tests/test_format.py", "scripts/check-dependencies.py", "scripts/fetch-samples.py", "scripts/format.py", "scripts/github-bootstrap.py", "scripts/ready-tasks.py", "scripts/tests/test_check_dependencies.py", "scripts/tests/test_fetch_samples.py", "scripts/tests/test_github_bootstrap.py", "scripts/tests/test_ready_tasks.py", ".github/workflows/ci.yml", "cmake/CsOptions.cmake", ".claude/settings.json"]
+blocked_by = ["M2-51", "M1-51", "M1-50", "M2-54", "M2-55", "M1-52"]
+touches = ["scripts/check-conventions.py", "scripts/tests/test_check_conventions.py", "scripts/tests/test_format.py", "scripts/check-dependencies.py", "scripts/fetch-samples.py", "scripts/format.py", "scripts/github-bootstrap.py", "scripts/ready-tasks.py", "scripts/tests/test_check_dependencies.py", "scripts/tests/test_fetch_samples.py", "scripts/tests/test_github_bootstrap.py", "scripts/tests/test_ready_tasks.py", ".github/workflows/ci.yml", "cmake/CsOptions.cmake", ".claude/settings.json", "libs/ui/tests/test_pointer_lock.cpp", "libs/ui/src/features/lux_panel.cpp", "cmake/CsGolden.cmake", ".claude/skills/look/SKILL.md"]
 goal = "Rules that CLAUDE.md and the blueprint state are checked by CI rather than remembered: every source file starts with its SPDX line, only libs/gpu and the ui viewport include Vulkan and only libs/ui and apps/curation include Qt, and no module declares a dependency the blueprint does not allow. ci.yml stops running third-party actions by tag in the job that writes main's caches, and has time limits. Today 11 of 13 Python files lack the SPDX line, the include rules hold only by review (gpu and ui must keep Vulkan and Qt public, so M1-40's private externals cannot enforce them), and a new edge in a module's DEPS passes CI. Filed by the review of 1 December 2026 (F-build-007, F-build-001, F-plan-005, F-build-008, F-ci-001, F-ci-005, F-build-002, F-tests-009, F-ci-009)."
 context = [
   "`for f in $(git ls-files '*.py')`: 11 of 13 lack SPDX (tools/test-chart/make_test_chart.py has `# SPDX-License-Identifier: Apache-2.0` on line 2); every .cpp, .hpp, .slang, .cmake and CMakeLists.txt has it",
@@ -3626,6 +3628,7 @@ context = [
   "scripts/format.py runs after every Edit and in CI with no test; scripts/tests/test_fetch_samples.py:3 says pytest while CI runs unittest",
   ".claude/settings.json:11 allows `Bash(python3 scripts/*)`, which includes `github-bootstrap.py --apply` (writes to GitHub with no question), and `Bash(cmake *)` and `gh pr create *`; the /groom skill says GitHub changes are applied with the owner's agreement",
   "Ordered after M2-51, which adds the SPDX line to perf-compare.py and its test; the check would fail on them before",
+  "Four one-line leftovers of the review's fix pull requests, outside their Touches, added on 3 December 2026: test_pointer_lock.cpp:21 keeps its own require_offscreen(), which still skips under CS_REQUIRE_GPU, while M2-54 (#224) made the shared one in libs/ui/tests/ui_test.hpp fail; lux_panel.cpp:60-61 names cs-render's meter seed as `--seed 1`, which M2-55 (#226) renamed `--lux-seed`; cmake/CsGolden.cmake:9-10 says a missing reference exits 77, which under CS_REQUIRE_GPU=1 is now 1 (#226); .claude/skills/look/SKILL.md expects a PNG from every render, while a project with no viewpoint now gets only lux.json (#226). Ordered after M2-54, M2-55 and M1-52 (which edits lux_panel.cpp), and before M2-37",
 ]
 acceptance = [
   "scripts/check-conventions.py (standard library only) exits 1, naming file and rule, when: a tracked .py, .cpp, .hpp, .slang, .cmake or CMakeLists.txt lacks the SPDX line in its first three lines; a file under libs/*/src, libs/*/include or apps/ outside libs/gpu and libs/ui/src/viewport includes <vulkan/...> or <volk.h>; one outside libs/ui and apps/curation includes a Qt header; a cs_add_module call declares a DEPS entry not in the blueprint's 'May depend on' for that module, or EXPORTS one not marked re-exported. Tests are not scanned for includes",
@@ -3635,6 +3638,7 @@ acceptance = [
   "Every `uses:` in ci.yml is pinned by SHA with its version in a comment (the same SHAs as gpu.yml where shared); build-and-test has timeout-minutes 240 and checks 15",
   "With CS_SANITIZERS on under MSVC, configure prints a warning that MSVC builds have no sanitizers (the debug preset's description is left to the fuzzing task, which edits CMakePresets.json)",
   "As the owner agreed in the review of 1 December 2026, .claude/settings.json allows named scripts and `github-bootstrap.py --check|--show|--table|--graph`, not `--apply`; `cmake --preset *`, `cmake --build *` and `cmake -E *` instead of `cmake *`",
+  "The leftovers: test_pointer_lock.cpp uses ui_test.hpp's require_offscreen() and has none of its own; lux_panel.cpp's comment names `--lux-seed 1`; CsGolden.cmake's header says a missing reference exits 1 under CS_REQUIRE_GPU=1 and 77 otherwise; the /look skill says a project with no viewpoint gives a lux report and no image",
 ]
 out_of_scope = ["gpu.yml (M1-51 edits it next)", "perf-compare.py and its test (M2-51)", "Enforcing the include rules in the build", "dependabot"]
 verification = [
@@ -3642,6 +3646,7 @@ verification = [
   "python3 -m unittest discover -s scripts/tests -v",
   "python3 scripts/format.py --check",
   "python3 scripts/check-dependencies.py",
+  "QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'",
   "gh run list --workflow ci.yml --branch <this branch>: green",
 ]
 
