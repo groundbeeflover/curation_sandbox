@@ -29,7 +29,9 @@ std::string path_text(const fs::path& path) {
 }
 
 // The text of a definition file, refusing a link, anything but a regular file, and a file over
-// max_definition_file_bytes before reading it.
+// max_definition_file_bytes before reading it. The check and the open are two steps, so a link
+// put in between is followed; a library folder is the app's own or the user's, not shared, and
+// the read stays within the size found.
 std::string read_definition_file(const fs::path& file, const std::string& where) {
     std::error_code error;
     const fs::file_status status = fs::symlink_status(file, error);
@@ -60,8 +62,11 @@ void load_definitions(const fs::path& folder, std::string_view kind, std::size_t
     const fs::path directory = folder / kind;
     std::error_code error;
     const fs::file_status status = fs::symlink_status(directory, error);
-    if (!fs::exists(status)) {
+    if (status.type() == fs::file_type::not_found) {
         return;
+    }
+    if (error) {
+        throw std::runtime_error("cannot read " + path_text(directory) + ": " + error.message());
     }
     if (!fs::is_directory(status)) {
         throw std::runtime_error("cannot read " + path_text(directory) + ": not a folder");

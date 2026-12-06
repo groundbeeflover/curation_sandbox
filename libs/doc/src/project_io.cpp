@@ -75,6 +75,10 @@ struct Count {
 
 constexpr std::size_t max_points = 1000;
 
+// The smallest area a frame style's profile may enclose, as a fraction of its unit square: less
+// is a sliver whose sweep (M2-05) has no well-defined normals.
+constexpr double min_profile_area = 1e-6;
+
 // A string that must be a LibraryId, a SHA-256 in hexadecimal, or an asset's file extension.
 struct LibraryIdText {};
 struct Sha256Text {};
@@ -202,8 +206,9 @@ void describe(auto& v, Is<FrameStyle> auto& s) {
     v("glazing", s.glazing);
     v.check(neighbours_differ(s.profile, true), "profile",
             "must not repeat a point next to itself, nor the first point at the end");
-    v.check(twice_signed_area(s.profile) > 0.0, "profile",
-            "must enclose an area, its points running counter-clockwise");
+    v.check(twice_signed_area(s.profile) > 2.0 * min_profile_area, "profile",
+            "must enclose an area of at least 1e-6 of the unit square, its points running "
+            "counter-clockwise");
     v.check(s.rebate_m < s.width_m, "rebate_m", "must be less than width_m");
     v.check(s.rebate_m == 0.0 || s.gap_m == 0.0, "gap_m", "must be 0 when rebate_m is not");
 }
