@@ -16,8 +16,8 @@
 namespace cs {
 
 // The path in UTF-8. On Windows, the UTF-16 name converted, with U+FFFD in place of a lone
-// surrogate; elsewhere, the name's bytes as they are (UTF-8 by convention there). Never throws:
-// if memory runs out, it returns "?".
+// surrogate; elsewhere, the name's bytes, which are UTF-8 by convention, with U+FFFD in place of
+// each byte that is not part of valid UTF-8. Never throws: if memory runs out, it returns "?".
 std::string path_text(const std::filesystem::path& path) noexcept;
 
 } // namespace cs

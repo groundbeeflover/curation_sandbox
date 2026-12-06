@@ -43,6 +43,20 @@ TEST_CASE("path_text gives a name outside every code page in UTF-8", "[core][pat
               char(std::filesystem::path::preferred_separator) + "project.json");
 }
 
+#ifndef _WIN32
+TEST_CASE("path_text replaces each byte that is not valid UTF-8 with U+FFFD", "[core][path_text]") {
+    // Names elsewhere than Windows are bytes: a Latin-1 name, a truncated sequence, an overlong
+    // form, a surrogate and a lead byte above U+10FFFF are all possible.
+    const std::string fffd = "\xEF\xBF\xBD";
+    CHECK(cs::path_text("\xC5ngstr\xF6m") == fffd + "ngstr" + fffd + "m");
+    CHECK(cs::path_text("a\xE9\xA0") == "a" + fffd + fffd);     // truncated 3-byte sequence
+    CHECK(cs::path_text("\xC0\xAF") == fffd + fffd);            // overlong '/'
+    CHECK(cs::path_text("\xED\xA0\x80") == fffd + fffd + fffd); // U+D800
+    CHECK(cs::path_text("\xF5\x80\x80\x80") == fffd + fffd + fffd + fffd);
+    CHECK(cs::path_text("\xF4\x8F\xBF\xBF") == "\xF4\x8F\xBF\xBF"); // U+10FFFF is valid
+}
+#endif
+
 #ifdef _WIN32
 TEST_CASE("path_text replaces a lone surrogate with U+FFFD instead of throwing",
           "[core][path_text]") {

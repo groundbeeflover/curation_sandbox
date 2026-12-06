@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace cs {
 
@@ -26,6 +27,58 @@ void append_utf8(std::string& out, std::uint32_t c) {
         out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
         out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
     }
+}
+
+// The length of the valid UTF-8 sequence at the start of `bytes` (RFC 3629: no overlong forms, no
+// surrogates, nothing above U+10FFFF), or 0 if it is not one.
+[[maybe_unused]] std::size_t utf8_sequence_length(std::string_view bytes) {
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(bytes[i]); };
+    const unsigned char lead = byte(0);
+    if (lead < 0x80) {
+        return 1;
+    }
+    std::size_t length = 0;
+    unsigned char low = 0x80; // the range of the second byte, narrowed for some leads
+    unsigned char high = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        length = 2;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        length = 3;
+        low = lead == 0xE0 ? 0xA0 : 0x80;  // overlong
+        high = lead == 0xED ? 0x9F : 0xBF; // surrogates
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        length = 4;
+        low = lead == 0xF0 ? 0x90 : 0x80;  // overlong
+        high = lead == 0xF4 ? 0x8F : 0xBF; // above U+10FFFF
+    } else {
+        return 0;
+    }
+    if (bytes.size() < length || byte(1) < low || byte(1) > high) {
+        return 0;
+    }
+    for (std::size_t i = 2; i < length; ++i) {
+        if (byte(i) < 0x80 || byte(i) > 0xBF) {
+            return 0;
+        }
+    }
+    return length;
+}
+
+// The bytes as they are where they are valid UTF-8, with U+FFFD for each byte that is not.
+[[maybe_unused]] std::string checked_utf8(std::string_view bytes) {
+    std::string out;
+    out.reserve(bytes.size());
+    while (!bytes.empty()) {
+        const std::size_t length = utf8_sequence_length(bytes);
+        if (length == 0) {
+            out += "\xEF\xBF\xBD";
+            bytes.remove_prefix(1);
+        } else {
+            out.append(bytes.substr(0, length));
+            bytes.remove_prefix(length);
+        }
+    }
+    return out;
 }
 
 [[maybe_unused]] std::string utf16_to_utf8(const std::wstring& name) {
@@ -60,7 +113,7 @@ std::string path_text(const std::filesystem::path& path) noexcept {
 #ifdef _WIN32
         return utf16_to_utf8(path.native());
 #else
-        return path.native();
+        return checked_utf8(path.native());
 #endif
     } catch (...) {
         // Only std::bad_alloc can reach here; "?" fits in every library's short-string buffer.
