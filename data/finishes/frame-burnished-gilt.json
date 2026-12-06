@@ -1,0 +1,10 @@
+{
+  "name": "Burnished gilt",
+  "albedo": [
+    1.0,
+    0.773,
+    0.307
+  ],
+  "roughness": 0.21,
+  "metalness": 1.0
+}

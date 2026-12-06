@@ -13,8 +13,9 @@
 // - 2-space indentation, one member or array element per line, a newline at the end;
 // - object keys in a fixed order: the order members are declared in the C++ types, with "id" and
 //   "name" first in works, entities and fixture types, and "kind" first in a variant's object;
-// - optional members are left out when absent; arrays are always written, even when empty;
-// - works, entities and fixture types sorted by id (for UUIDv7 ids, the order of creation);
+// - optional members are left out when absent; arrays are always written, even when empty, except
+//   the library's "frameStyles" and "finishes" (library.hpp);
+// - works, entities and library definitions sorted by id (for UUIDv7 ids, the order of creation);
 // - numbers in the shortest form that reads back to the same double, with a fractional part for
 //   whole numbers ("3.0"); the integers schemaVersion and a checklist row without one.
 //
@@ -26,7 +27,8 @@
 //                   "displayUnits": "centimetres" },
 //     "library": { "fixtureTypes": [ { "id": "generic-spot-800", "name": ..., "flux_lm": ...,
 //                                      "beamAngle_rad": ..., "fieldAngle_rad": ...,
-//                                      "colourTemperature_K": ... } ] },
+//                                      "colourTemperature_K": ... } ],
+//                  "frameStyles": [ ... ], "finishes": [ ... ] },
 //     "works": [ { "id": "<uuid>", "number": ..., "title": ..., ... } ],
 //     "entities": [ { "id": "<uuid>", "name": ..., "wall": { ... }, "placement": { ... } } ]
 //   }

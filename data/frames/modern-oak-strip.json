@@ -1,0 +1,31 @@
+{
+  "name": "Modern oak strip",
+  "profile": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ],
+    [
+      1.0,
+      1.0
+    ],
+    [
+      0.1,
+      1.0
+    ],
+    [
+      0.0,
+      0.9
+    ]
+  ],
+  "width_m": 0.02,
+  "depth_m": 0.04,
+  "rebate_m": 0.005,
+  "gap_m": 0.0,
+  "finish": "frame-oak",
+  "glazing": "none"
+}

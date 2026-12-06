@@ -1,0 +1,45 @@
+{
+  "name": "Works on paper",
+  "profile": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ],
+    [
+      1.0,
+      0.95
+    ],
+    [
+      0.95,
+      1.0
+    ],
+    [
+      0.05,
+      1.0
+    ],
+    [
+      0.0,
+      0.95
+    ]
+  ],
+  "width_m": 0.02,
+  "depth_m": 0.025,
+  "rebate_m": 0.005,
+  "gap_m": 0.0,
+  "finish": "frame-aluminium",
+  "mat": {
+    "border_m": 0.08,
+    "bottomExtra_m": 0.015,
+    "overlap_m": 0.004,
+    "colour": [
+      0.82,
+      0.8,
+      0.74
+    ]
+  },
+  "glazing": "antiReflectiveGlass"
+}

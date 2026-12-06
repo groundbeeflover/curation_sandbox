@@ -1,0 +1,10 @@
+{
+  "name": "Matte black",
+  "albedo": [
+    0.035,
+    0.035,
+    0.035
+  ],
+  "roughness": 0.6,
+  "metalness": 0.0
+}
