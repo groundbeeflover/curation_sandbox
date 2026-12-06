@@ -1,0 +1,10 @@
+{
+  "name": "Satin aluminium",
+  "albedo": [
+    0.912,
+    0.914,
+    0.92
+  ],
+  "roughness": 0.35,
+  "metalness": 1.0
+}

@@ -62,10 +62,16 @@ constexpr Range non_negative{0.0, infinity};
 constexpr Range unit_interval{0.0, 1.0};
 constexpr Range full_angle{0.0, 2.0 * std::numbers::pi, true, false};
 
-// How many elements an array may have.
+constexpr Range any_number{-infinity, infinity};
+
+// How many elements an array may have, and the range of each number in its elements (for numbers
+// and points). An array that may be left out is written only when it has elements, and read as
+// empty when absent.
 struct Count {
     std::size_t min;
     std::size_t max;
+    bool omit_when_empty = false;
+    Range element = any_number;
 };
 
 constexpr std::size_t max_points = 1000;
@@ -141,6 +147,17 @@ bool neighbours_differ(const std::vector<Vec2>& points, bool closed) {
     return !closed || points.size() < 2 || has_direction(points.back(), points.front());
 }
 
+// Twice the signed area of a closed polygon: positive when its points run counter-clockwise.
+double twice_signed_area(const std::vector<Vec2>& points) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const Vec2& a = points[i];
+        const Vec2& b = points[(i + 1) % points.size()];
+        sum += a.x * b.y - b.x * a.y;
+    }
+    return sum;
+}
+
 // ---- The schema --------------------------------------------------------------------------------
 // describe(v, s) calls v(key, member[, check]) for every member of s, in the order they are
 // written, then v.check(condition, key, problem) for each rule between members, which the reader
@@ -167,8 +184,36 @@ void describe(auto& v, Is<FixtureType> auto& s) {
             "must be at least beamAngle_rad");
 }
 
+void describe(auto& v, Is<Finish> auto& s) {
+    v("name", s.name);
+    v("albedo", s.albedo, unit_interval);
+    v("roughness", s.roughness, unit_interval);
+    v("metalness", s.metalness, unit_interval);
+}
+
+void describe(auto& v, Is<FrameStyle> auto& s) {
+    v("name", s.name);
+    v("profile", s.profile, Count{.min = 3, .max = max_profile_points, .element = unit_interval});
+    v("width_m", s.width_m, positive);
+    v("depth_m", s.depth_m, positive);
+    v("rebate_m", s.rebate_m, non_negative);
+    v("gap_m", s.gap_m, non_negative);
+    v("finish", s.finish, LibraryIdText{});
+    v("mat", s.mat);
+    v("glazing", s.glazing);
+    v.check(neighbours_differ(s.profile, true), "profile",
+            "must not repeat a point next to itself, nor the first point at the end");
+    v.check(twice_signed_area(s.profile) > 0.0, "profile",
+            "must enclose an area, its points running counter-clockwise");
+    v.check(s.rebate_m < s.width_m, "rebate_m", "must be less than width_m");
+    v.check(s.rebate_m == 0.0 || s.gap_m == 0.0, "gap_m", "must be 0 when rebate_m is not");
+}
+
 void describe(auto& v, Is<Library> auto& s) {
     v("fixtureTypes", s.fixture_types, Count{0, max_fixture_types});
+    v("frameStyles", s.frame_styles,
+      Count{.min = 0, .max = max_frame_styles, .omit_when_empty = true});
+    v("finishes", s.finishes, Count{.min = 0, .max = max_finishes, .omit_when_empty = true});
 }
 
 void describe(auto& v, Is<AssetRef> auto& s) {
@@ -568,7 +613,9 @@ std::size_t index_of(Reader& r, const std::array<std::string_view, N>& names,
     return static_cast<std::size_t>(it - names.begin());
 }
 
-template <std::size_t N> std::array<double, N> read_numbers(Reader& r, const Json& j) {
+// N numbers, each in `range`.
+template <std::size_t N>
+std::array<double, N> read_numbers(Reader& r, const Json& j, const Range& range = any_number) {
     if (!j.is_array() || j.size() != N) {
         r.fail("expected an array of " + std::to_string(N) + " numbers");
     }
@@ -576,6 +623,7 @@ template <std::size_t N> std::array<double, N> read_numbers(Reader& r, const Jso
     for (std::size_t i = 0; i < N; ++i) {
         const auto scope = r.enter(i);
         numbers[i] = read_number(r, j[i]);
+        check_range(r, numbers[i], range);
     }
     return numbers;
 }
@@ -600,6 +648,11 @@ class ObjectReader {
         if (value) {
             read_value(r_, *value, member, check);
         } else if constexpr (!is_optional<T>) {
+            if constexpr (std::is_same_v<C, Count>) {
+                if (check.omit_when_empty) {
+                    return;
+                }
+            }
             r_.fail("missing");
         }
     }
@@ -744,17 +797,21 @@ template <class T, class C> void read_value(Reader& r, const Json& j, T& out, co
     } else if constexpr (std::is_enum_v<T>) {
         out = static_cast<T>(index_of(r, enum_names<T>, read_string(r, j)));
     } else if constexpr (std::is_same_v<T, Vec2>) {
-        const auto n = read_numbers<2>(r, j);
+        Range range = any_number;
+        if constexpr (std::is_same_v<C, Range>) {
+            range = check;
+        }
+        const auto n = read_numbers<2>(r, j, range);
         out = {n[0], n[1]};
     } else if constexpr (std::is_same_v<T, Vec3>) {
         const auto n = read_numbers<3>(r, j);
         out = {n[0], n[1], n[2]};
     } else if constexpr (std::is_same_v<T, LinearRgb>) {
-        const auto n = read_numbers<3>(r, j);
-        for (std::size_t i = 0; i < n.size(); ++i) {
-            const auto scope = r.enter(i);
-            check_range(r, n[i], non_negative);
+        Range range = non_negative;
+        if constexpr (std::is_same_v<C, Range>) {
+            range = check;
         }
+        const auto n = read_numbers<3>(r, j, range);
         out = {n[0], n[1], n[2]};
     } else if constexpr (is_vector<T> || is_map<T>) {
         static_assert(std::is_same_v<C, Count>, "every array has a count");
@@ -771,7 +828,7 @@ template <class T, class C> void read_value(Reader& r, const Json& j, T& out, co
             out.resize(j.size());
             for (std::size_t i = 0; i < j.size(); ++i) {
                 const auto scope = r.enter(i);
-                read_value(r, j[i], out[i], NoCheck{});
+                read_value(r, j[i], out[i], check.element);
             }
         }
     } else if constexpr (is_variant<T>) {
@@ -927,9 +984,8 @@ void check_depth(const std::string& where, std::string_view text) {
     }
 }
 
-ProjectError too_large(const std::string& where) {
-    return ProjectError(where, "",
-                        "larger than " + std::to_string(max_project_json_bytes) + " bytes");
+ProjectError too_large(const std::string& where, std::size_t limit = max_project_json_bytes) {
+    return ProjectError(where, "", "larger than " + std::to_string(limit) + " bytes");
 }
 
 Json parse_json(const std::string& where, std::string_view text) {
@@ -967,6 +1023,17 @@ DocumentData read_document(const std::string& where, std::string_view text) {
     DocumentData data;
     describe(top, data);
     top.finish();
+    // A frame style's finish is in the same library; the styles are taken in the order of the file.
+    const Library& library = data.library;
+    if (const auto it = root["library"].find("frameStyles"); it != root["library"].end()) {
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            const FrameStyle& style = *library.find_frame_style((*it)[i]["id"].get<std::string>());
+            if (!library.find_finish(style.finish)) {
+                r.fail_at("library.frameStyles[" + std::to_string(i) + "].finish",
+                          "the library has no finish \"" + style.finish + '"');
+            }
+        }
+    }
     if (const auto problem = find_reference_problem(data, r.entity_order)) {
         const auto it = std::find(r.entity_order.begin(), r.entity_order.end(), problem->entity());
         r.fail_at("entities[" + std::to_string(it - r.entity_order.begin()) + "]." +
@@ -974,6 +1041,18 @@ DocumentData read_document(const std::string& where, std::string_view text) {
                   problem->problem());
     }
     return data;
+}
+
+// One library definition file (library.hpp): an object with the members of T, without "id".
+template <class T> T read_definition(std::string_view text, const std::string& where) {
+    if (text.size() > max_definition_file_bytes) {
+        throw too_large(where, max_definition_file_bytes);
+    }
+    const Json root = parse_json(where, text);
+    Reader r(where);
+    T value{};
+    read_value(r, root, value, NoCheck{});
+    return value;
 }
 
 // ---- Writing -----------------------------------------------------------------------------------
@@ -986,7 +1065,12 @@ class ObjectWriter {
     explicit ObjectWriter(OrderedJson& out) : out_(out) {}
 
     template <class T, class C = NoCheck>
-    void operator()(std::string_view key, const T& member, const C& = {}) {
+    void operator()(std::string_view key, const T& member, const C& check = {}) {
+        if constexpr (std::is_same_v<C, Count>) {
+            if (check.omit_when_empty && member.empty()) {
+                return;
+            }
+        }
         if constexpr (is_optional<T>) {
             if (member) {
                 out_[std::string(key)] = write_value(*member);
@@ -1090,6 +1174,14 @@ void check_references(const DocumentData& data) {
     if (auto problem = find_reference_problem(data, std::views::keys(data.entities))) {
         throw std::move(*problem);
     }
+}
+
+FrameStyle parse_frame_style(std::string_view text, const std::string& where) {
+    return read_definition<FrameStyle>(text, where);
+}
+
+Finish parse_finish(std::string_view text, const std::string& where) {
+    return read_definition<Finish>(text, where);
 }
 
 Document parse_project_json(std::string_view text) {

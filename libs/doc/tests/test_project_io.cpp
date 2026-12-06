@@ -870,7 +870,7 @@ TEST_CASE("unknown keys are rejected wherever they are", "[doc][project_io]") {
     check_each_rejected_at({
         {"/extra", 1, "extra"},
         {"/settings/units", "metres", "settings.units"},
-        {"/library/frameStyles", Json::array(), "library.frameStyles"},
+        {"/library/furnitureTypes", Json::array(), "library.furnitureTypes"},
         {"/entities/0/wall/colour", Json::array({1.0, 1.0, 1.0}), "entities[0].wall.colour"},
         // A member of another placement kind.
         {"/entities/3/placement/host", entity_id_text(ix::plinth), "entities[3].placement.host"},
