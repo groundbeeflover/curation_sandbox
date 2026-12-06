@@ -28,16 +28,6 @@ std::string path_text(const fs::path& path) {
     return std::string(text.begin(), text.end());
 }
 
-bool is_library_id(std::string_view text) {
-    const auto lower_or_digit = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-    };
-    return !text.empty() && text.size() <= 128 && lower_or_digit(text.front()) &&
-           std::all_of(text.begin(), text.end(), [&](char c) {
-               return lower_or_digit(c) || c == '.' || c == '_' || c == '-';
-           });
-}
-
 // The text of a definition file, refusing a link, anything but a regular file, and a file over
 // max_definition_file_bytes before reading it.
 std::string read_definition_file(const fs::path& file, const std::string& where) {
@@ -69,10 +59,11 @@ void load_definitions(const fs::path& folder, std::string_view kind, std::size_t
                       Parse parse, std::map<LibraryId, T>& out) {
     const fs::path directory = folder / kind;
     std::error_code error;
-    if (!fs::exists(fs::symlink_status(directory, error))) {
+    const fs::file_status status = fs::symlink_status(directory, error);
+    if (!fs::exists(status)) {
         return;
     }
-    if (!fs::is_directory(fs::symlink_status(directory, error))) {
+    if (!fs::is_directory(status)) {
         throw std::runtime_error("cannot read " + path_text(directory) + ": not a folder");
     }
     std::vector<fs::path> files;
@@ -119,33 +110,37 @@ Library load_library(const std::filesystem::path& folder) {
 
 Library missing_definitions(const DocumentData& data, const Library& built_in) {
     Library missing;
-    const auto need_finish = [&](const std::optional<LibraryId>& id) {
-        if (id && !data.library.find_finish(*id)) {
-            if (const Finish* finish = built_in.find_finish(*id)) {
-                missing.finishes.emplace(*id, *finish);
-            }
+    // Copies the definition `id` from `from` into `out` when `project` lacks it; returns the copy,
+    // or nullptr.
+    const auto copy = [](const auto& id, const auto& project, const auto& from, auto& out) {
+        const auto it = from.find(id);
+        return project.contains(id) || it == from.end()
+                   ? nullptr
+                   : &out.try_emplace(id, it->second).first->second;
+    };
+    const auto copy_finish = [&](const std::optional<LibraryId>& id) {
+        if (id) {
+            copy(*id, data.library.finishes, built_in.finishes, missing.finishes);
         }
     };
     for (const auto& [_, entity] : data.entities) {
         if (entity.wall) {
-            need_finish(entity.wall->finish_a);
-            need_finish(entity.wall->finish_b);
+            copy_finish(entity.wall->finish_a);
+            copy_finish(entity.wall->finish_b);
         }
         if (entity.room) {
-            need_finish(entity.room->floor_finish);
-            need_finish(entity.room->ceiling_finish);
+            copy_finish(entity.room->floor_finish);
+            copy_finish(entity.room->ceiling_finish);
         }
-        if (entity.framing && !data.library.find_frame_style(entity.framing->style)) {
-            if (const FrameStyle* style = built_in.find_frame_style(entity.framing->style)) {
-                missing.frame_styles.emplace(entity.framing->style, *style);
-                need_finish(style->finish);
+        if (entity.framing) {
+            if (const FrameStyle* style = copy(entity.framing->style, data.library.frame_styles,
+                                               built_in.frame_styles, missing.frame_styles)) {
+                copy_finish(style->finish);
             }
         }
-        if (entity.luminaire && !data.library.find_fixture_type(entity.luminaire->fixture_type)) {
-            if (const FixtureType* type =
-                    built_in.find_fixture_type(entity.luminaire->fixture_type)) {
-                missing.fixture_types.emplace(entity.luminaire->fixture_type, *type);
-            }
+        if (entity.luminaire) {
+            copy(entity.luminaire->fixture_type, data.library.fixture_types, built_in.fixture_types,
+                 missing.fixture_types);
         }
     }
     return missing;

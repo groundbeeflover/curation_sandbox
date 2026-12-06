@@ -60,9 +60,8 @@ struct Range {
 constexpr Range positive{0.0, infinity, true, false};
 constexpr Range non_negative{0.0, infinity};
 constexpr Range unit_interval{0.0, 1.0};
-constexpr Range full_angle{0.0, 2.0 * std::numbers::pi, true, false};
-
 constexpr Range any_number{-infinity, infinity};
+constexpr Range full_angle{0.0, 2.0 * std::numbers::pi, true, false};
 
 // How many elements an array may have, and the range of each number in its elements (for numbers
 // and points). An array that may be left out is written only when it has elements, and read as
@@ -71,7 +70,7 @@ struct Count {
     std::size_t min;
     std::size_t max;
     bool omit_when_empty = false;
-    Range element = any_number;
+    std::optional<Range> element = std::nullopt;
 };
 
 constexpr std::size_t max_points = 1000;
@@ -568,12 +567,16 @@ bool is_lower_or_digit(char c) {
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
 }
 
+} // namespace
+
 bool is_library_id(std::string_view text) {
     return !text.empty() && text.size() <= 128 && is_lower_or_digit(text.front()) &&
            std::all_of(text.begin(), text.end(), [](char c) {
                return is_lower_or_digit(c) || c == '.' || c == '_' || c == '-';
            });
 }
+
+namespace {
 
 bool is_sha256(std::string_view text) {
     return text.size() == 64 && std::all_of(text.begin(), text.end(), [](char c) {
@@ -615,7 +618,7 @@ std::size_t index_of(Reader& r, const std::array<std::string_view, N>& names,
 
 // N numbers, each in `range`.
 template <std::size_t N>
-std::array<double, N> read_numbers(Reader& r, const Json& j, const Range& range = any_number) {
+std::array<double, N> read_numbers(Reader& r, const Json& j, const Range& range) {
     if (!j.is_array() || j.size() != N) {
         r.fail("expected an array of " + std::to_string(N) + " numbers");
     }
@@ -629,6 +632,15 @@ std::array<double, N> read_numbers(Reader& r, const Json& j, const Range& range 
 }
 
 template <class T, class C> void read_value(Reader& r, const Json& j, T& out, const C& check);
+
+// The range a check gives the numbers of a point or colour: the check itself when it is a Range.
+template <class C> Range range_of(const C& check, const Range& otherwise) {
+    if constexpr (std::is_same_v<C, Range>) {
+        return check;
+    } else {
+        return otherwise;
+    }
+}
 
 // Reads the members of one JSON object through describe(); finish() then fails on any key that
 // describe() did not name.
@@ -797,21 +809,13 @@ template <class T, class C> void read_value(Reader& r, const Json& j, T& out, co
     } else if constexpr (std::is_enum_v<T>) {
         out = static_cast<T>(index_of(r, enum_names<T>, read_string(r, j)));
     } else if constexpr (std::is_same_v<T, Vec2>) {
-        Range range = any_number;
-        if constexpr (std::is_same_v<C, Range>) {
-            range = check;
-        }
-        const auto n = read_numbers<2>(r, j, range);
+        const auto n = read_numbers<2>(r, j, range_of(check, any_number));
         out = {n[0], n[1]};
     } else if constexpr (std::is_same_v<T, Vec3>) {
-        const auto n = read_numbers<3>(r, j);
+        const auto n = read_numbers<3>(r, j, any_number);
         out = {n[0], n[1], n[2]};
     } else if constexpr (std::is_same_v<T, LinearRgb>) {
-        Range range = non_negative;
-        if constexpr (std::is_same_v<C, Range>) {
-            range = check;
-        }
-        const auto n = read_numbers<3>(r, j, range);
+        const auto n = read_numbers<3>(r, j, range_of(check, non_negative));
         out = {n[0], n[1], n[2]};
     } else if constexpr (is_vector<T> || is_map<T>) {
         static_assert(std::is_same_v<C, Count>, "every array has a count");
@@ -828,7 +832,11 @@ template <class T, class C> void read_value(Reader& r, const Json& j, T& out, co
             out.resize(j.size());
             for (std::size_t i = 0; i < j.size(); ++i) {
                 const auto scope = r.enter(i);
-                read_value(r, j[i], out[i], check.element);
+                if (check.element) {
+                    read_value(r, j[i], out[i], *check.element);
+                } else {
+                    read_value(r, j[i], out[i], NoCheck{});
+                }
             }
         }
     } else if constexpr (is_variant<T>) {
@@ -1023,15 +1031,16 @@ DocumentData read_document(const std::string& where, std::string_view text) {
     DocumentData data;
     describe(top, data);
     top.finish();
-    // A frame style's finish is in the same library; the styles are taken in the order of the file.
-    const Library& library = data.library;
-    if (const auto it = root["library"].find("frameStyles"); it != root["library"].end()) {
-        for (std::size_t i = 0; i < it->size(); ++i) {
-            const FrameStyle& style = *library.find_frame_style((*it)[i]["id"].get<std::string>());
-            if (!library.find_finish(style.finish)) {
-                r.fail_at("library.frameStyles[" + std::to_string(i) + "].finish",
-                          "the library has no finish \"" + style.finish + '"');
-            }
+    // A frame style's finish is in the same library. The first in id order that is not is named
+    // by its index in the file.
+    for (const auto& [id, style] : data.library.frame_styles) {
+        if (!data.library.find_finish(style.finish)) {
+            const Json& styles = root["library"]["frameStyles"];
+            const auto index = std::find_if(styles.begin(), styles.end(),
+                                            [&](const Json& j) { return j["id"] == id; }) -
+                               styles.begin();
+            r.fail_at("library.frameStyles[" + std::to_string(index) + "].finish",
+                      "the library has no finish \"" + style.finish + '"');
         }
     }
     if (const auto problem = find_reference_problem(data, r.entity_order)) {

@@ -65,6 +65,10 @@ struct FrameStyle {
     bool operator==(const FrameStyle&) const = default;
 };
 
+// Whether `text` is a LibraryId (components.hpp): 1 to 128 characters from a-z, 0-9, '.', '_'
+// and '-', starting with a letter or digit.
+bool is_library_id(std::string_view text);
+
 // Limits on a library, in a project file or a library folder.
 inline constexpr std::size_t max_frame_styles = 10'000;
 inline constexpr std::size_t max_finishes = 10'000;
