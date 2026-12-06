@@ -6,6 +6,8 @@
 
 #include <cs/doc/project_io.hpp>
 
+#include <cs/core/path_text.hpp>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -1211,19 +1213,19 @@ std::string read_file(const std::filesystem::path& path) {
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
     if (error) {
-        throw std::runtime_error("cannot read " + path.string() + ": " + error.message());
+        throw std::runtime_error("cannot read " + path_text(path) + ": " + error.message());
     }
     if (size > max_project_json_bytes) {
-        throw too_large(path.string());
+        throw too_large(path_text(path));
     }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw std::runtime_error("cannot open " + path.string());
+        throw std::runtime_error("cannot open " + path_text(path));
     }
     std::string text(static_cast<std::size_t>(size), '\0');
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
     if (!in || in.peek() != std::ifstream::traits_type::eof()) {
-        throw std::runtime_error("cannot read " + path.string() + ": it changed while reading");
+        throw std::runtime_error("cannot read " + path_text(path) + ": it changed while reading");
     }
     return text;
 }
@@ -1233,7 +1235,7 @@ void write_file(const std::filesystem::path& path, std::string_view text) {
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
     out.close();
     if (!out) {
-        throw std::runtime_error("cannot write " + path.string());
+        throw std::runtime_error("cannot write " + path_text(path));
     }
 }
 
@@ -1271,14 +1273,14 @@ std::string to_project_json(const Document& document) {
 
 Document load_project_folder(const std::filesystem::path& folder) {
     const std::filesystem::path file = folder / "project.json";
-    return Document(read_document(file.string(), read_file(file)));
+    return Document(read_document(path_text(file), read_file(file)));
 }
 
 void save_project_folder(const Document& document, const std::filesystem::path& folder) {
     const std::filesystem::path file = folder / "project.json";
     const std::string text = to_project_json(document);
     // What is saved must open again: read it back before anything is written.
-    read_document(file.string(), text);
+    read_document(path_text(file), text);
     std::filesystem::create_directories(folder);
     // A project.json.tmp already there, left by a failed save or planted in a folder someone sent,
     // is removed first: remove() deletes a symbolic link itself, so the write below can never go

@@ -2,6 +2,8 @@
 
 #include <cs/core/image.hpp>
 
+#include <cs/core/path_text.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -35,7 +37,7 @@ const Rgb& Image::at(int x, int y) const {
 void Image::write_ppm(const std::filesystem::path& path) const {
     std::ofstream file(path, std::ios::binary);
     if (!file) {
-        throw std::runtime_error("cannot open " + path.string() + " for writing");
+        throw std::runtime_error("cannot open " + path_text(path) + " for writing");
     }
 
     // Header: "P6", the size, and the largest channel value. Then raw RGB bytes, row by row.
@@ -46,8 +48,10 @@ void Image::write_ppm(const std::filesystem::path& path) const {
         file.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
     }
 
+    // Closing flushes what the stream still holds: an error there (a full disk) shows only now.
+    file.close();
     if (!file) {
-        throw std::runtime_error("failed while writing " + path.string());
+        throw std::runtime_error("failed while writing " + path_text(path));
     }
 }
 

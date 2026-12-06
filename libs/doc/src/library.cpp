@@ -8,6 +8,8 @@
 #include <cs/doc/library.hpp>
 #include <cs/doc/project_io.hpp>
 
+#include <cs/core/path_text.hpp>
+
 #include <algorithm>
 #include <fstream>
 #include <string>
@@ -20,13 +22,6 @@ namespace cs::doc {
 namespace {
 
 namespace fs = std::filesystem;
-
-// The path in UTF-8, for messages: path::string() throws on Windows for a name outside the code
-// page.
-std::string path_text(const fs::path& path) {
-    const std::u8string text = path.u8string();
-    return std::string(text.begin(), text.end());
-}
 
 // The text of a definition file, refusing a link, anything but a regular file, and a file over
 // max_definition_file_bytes before reading it. The check and the open are two steps, so a link

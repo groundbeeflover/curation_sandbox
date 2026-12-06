@@ -12,6 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <glm/vec3.hpp>
 
@@ -43,6 +44,8 @@
 // The reference implementation's magma map, FLIP::MapMagma, for the display PNG of a heat map.
 // Last, as it defines the macros Max and Min.
 #include <FLIP.h>
+
+using Catch::Matchers::ContainsSubstring;
 
 namespace {
 
@@ -189,36 +192,56 @@ class ByteWriter {
     std::vector<std::byte> bytes_;
 };
 
-// An uncompressed single-part scanline EXR with 32-bit float channels named `channels` (sorted,
-// as EXR requires) over `window`. If `pixels` is not empty, pixels[c][y * width + x] is channel c
-// of pixel (x, y), and the offset table and the scanlines follow the header; if it is empty, the
-// file ends after the header, as a header that a reader must refuse before it reads any pixels.
-std::vector<std::byte> handmade_exr(const Box2i& window, const std::vector<std::string>& channels,
-                                    const std::vector<std::vector<float>>& pixels) {
+// One channel of a handmade file's header.
+struct Channel {
+    std::string name;
+    std::int32_t pixel_type = 2; // 0 = UINT, 1 = HALF, 2 = FLOAT
+    std::int32_t x_sampling = 1;
+    std::int32_t y_sampling = 1;
+};
+
+// An uncompressed scanline EXR over `window` whose header lists `channels` (sorted, as EXR
+// requires), `channel_lists` times over, after the version word `version` (2, with flags such as
+// 0x200 for tiled or 0x1000 for multi-part). If `pixels` is not empty, every channel must be FLOAT,
+// pixels[c][y * width + x] is channel c of pixel (x, y), and the offset table and the scanlines
+// follow the header; if it is empty, the file ends after the header, as a header that a reader must
+// refuse before it reads any pixels.
+struct HandmadeExr {
+    Box2i window{0, 0, 1, 1};
+    std::vector<Channel> channels;
+    std::vector<std::vector<float>> pixels;
+    std::uint32_t version = 2;
+    int channel_lists = 1;
+};
+
+std::vector<std::byte> handmade_exr(const HandmadeExr& exr) {
     ByteWriter w;
     w.u8(0x76);
     w.u8(0x2f);
     w.u8(0x31);
     w.u8(0x01);
-    w.u32(2);
+    w.u32(exr.version);
 
     std::int32_t chlist_size = 1;
-    for (const std::string& name : channels) {
-        chlist_size += static_cast<std::int32_t>(name.size()) + 1 + 16;
+    for (const Channel& channel : exr.channels) {
+        chlist_size += static_cast<std::int32_t>(channel.name.size()) + 1 + 16;
     }
-    w.attribute("channels", "chlist", chlist_size);
-    for (const std::string& name : channels) {
-        w.str(name);
-        w.i32(2); // FLOAT
-        w.u8(0);  // pLinear
+    for (int list = 0; list < exr.channel_lists; ++list) {
+        w.attribute("channels", "chlist", chlist_size);
+        for (const Channel& channel : exr.channels) {
+            w.str(channel.name);
+            w.i32(channel.pixel_type);
+            w.u8(0); // pLinear
+            w.u8(0);
+            w.u8(0);
+            w.u8(0);
+            w.i32(channel.x_sampling);
+            w.i32(channel.y_sampling);
+        }
         w.u8(0);
-        w.u8(0);
-        w.u8(0);
-        w.i32(1); // x sampling
-        w.i32(1); // y sampling
     }
-    w.u8(0);
 
+    const Box2i& window = exr.window;
     w.attribute("compression", "compression", 1);
     w.u8(0);
     w.attribute("dataWindow", "box2i", 16);
@@ -236,11 +259,11 @@ std::vector<std::byte> handmade_exr(const Box2i& window, const std::vector<std::
     w.f32(1.0f);
     w.u8(0);
 
-    if (!pixels.empty()) {
+    if (!exr.pixels.empty()) {
         const int width = window.xmax - window.xmin + 1;
         const int height = window.ymax - window.ymin + 1;
         const auto line_bytes =
-            static_cast<std::int32_t>(width * 4 * static_cast<int>(channels.size()));
+            static_cast<std::int32_t>(width * 4 * static_cast<int>(exr.channels.size()));
         const std::size_t table_end = w.size() + 8 * static_cast<std::size_t>(height);
         for (int y = 0; y < height; ++y) {
             w.u64(table_end + static_cast<std::size_t>(y) * (8 + line_bytes));
@@ -248,7 +271,7 @@ std::vector<std::byte> handmade_exr(const Box2i& window, const std::vector<std::
         for (int y = 0; y < height; ++y) {
             w.i32(window.ymin + y);
             w.i32(line_bytes);
-            for (const std::vector<float>& channel : pixels) {
+            for (const std::vector<float>& channel : exr.pixels) {
                 for (int x = 0; x < width; ++x) {
                     w.f32(channel[static_cast<std::size_t>(y * width + x)]);
                 }
@@ -256,6 +279,18 @@ std::vector<std::byte> handmade_exr(const Box2i& window, const std::vector<std::
         }
     }
     return std::move(w.bytes());
+}
+
+// The same with 32-bit float channels named `channels`.
+std::vector<std::byte> handmade_exr(const Box2i& window, const std::vector<std::string>& channels,
+                                    const std::vector<std::vector<float>>& pixels) {
+    HandmadeExr exr;
+    exr.window = window;
+    exr.pixels = pixels;
+    for (const std::string& name : channels) {
+        exr.channels.push_back({.name = name});
+    }
+    return handmade_exr(exr);
 }
 
 const std::vector<std::string> bgr = {"B", "G", "R"};
@@ -765,6 +800,151 @@ TEST_CASE("read_exr refuses a header whose data window is empty or overflows int
     CAPTURE(window.xmin, window.ymin, window.xmax, window.ymax);
     CHECK_THROWS_AS(cs::read_exr_from_memory(handmade_exr(window, bgr, {})), std::runtime_error);
 }
+
+// --- Every refusal of read_exr, each with its message (M2-53) -----------------------------------
+
+namespace {
+
+// `count` FLOAT channels named "C00000", "C00001" and so on, then B, G and R, sorted.
+std::vector<Channel> many_channels_and_bgr(int count) {
+    std::vector<Channel> channels;
+    for (int i = 0; i < count; ++i) {
+        std::string name = std::to_string(i);
+        name = "C" + std::string(5 - name.size(), '0') + name;
+        channels.push_back({.name = name});
+    }
+    for (const char* name : {"B", "G", "R"}) {
+        channels.push_back({.name = name});
+    }
+    return channels;
+}
+
+std::vector<Channel> bgr_channels() {
+    return many_channels_and_bgr(0);
+}
+
+} // namespace
+
+TEST_CASE("read_exr refuses a tiled or multi-part file, saying so", "[core][image_io]") {
+    const std::uint32_t flags = GENERATE(0x200u, 0x1000u, 0x800u); // tiled, multi-part, deep
+    CAPTURE(flags);
+    HandmadeExr exr;
+    exr.channels = bgr_channels();
+    exr.pixels = bgr_2x2;
+    exr.version = 2 | flags;
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("only single-part scanline files are read"));
+}
+
+TEST_CASE("read_exr refuses a subsampled channel, saying so", "[core][image_io]") {
+    const bool in_x = GENERATE(true, false);
+    CAPTURE(in_x);
+    HandmadeExr exr;
+    exr.channels = bgr_channels();
+    (in_x ? exr.channels[1].x_sampling : exr.channels[1].y_sampling) = 2;
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("a channel is subsampled"));
+}
+
+TEST_CASE("read_exr refuses a duplicate R channel, saying so", "[core][image_io]") {
+    HandmadeExr exr;
+    exr.channels = bgr_channels();
+    exr.channels.push_back({.name = "R"});
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("channel R appears twice"));
+}
+
+TEST_CASE("read_exr refuses an R, G or B channel of UINT, saying so", "[core][image_io]") {
+    const std::size_t index = GENERATE(0u, 1u, 2u); // B, G, R
+    HandmadeExr exr;
+    exr.channels = bgr_channels();
+    exr.channels[index].pixel_type = 0;
+    const std::string name = exr.channels[index].name;
+    CAPTURE(name);
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("channel " + name + " is not half or float"));
+}
+
+TEST_CASE("read_exr reads exactly max_exr_channels channels", "[core][image_io]") {
+    // The positive control for the count below: 61 other channels, then B, G and R.
+    static_assert(cs::max_exr_channels == 64);
+    HandmadeExr exr;
+    exr.channels = many_channels_and_bgr(cs::max_exr_channels - 3);
+    exr.pixels.assign(static_cast<std::size_t>(cs::max_exr_channels - 3),
+                      std::vector<float>(4, 0.5f));
+    exr.pixels.insert(exr.pixels.end(), bgr_2x2.begin(), bgr_2x2.end());
+    check_2x2(cs::read_exr_from_memory(handmade_exr(exr)));
+}
+
+TEST_CASE("read_exr counts the channels itself and refuses more than max_exr_channels before "
+          "tinyexr parses the header",
+          "[core][image_io]") {
+    // tinyexr would build one ChannelInfo per 18 bytes of channel list before read_exr could
+    // check the count it reports; read_exr counts the list itself first, with a message of its
+    // own.
+    const int others = GENERATE(cs::max_exr_channels - 2, 10'000 - 3);
+    CAPTURE(others + 3);
+    HandmadeExr exr;
+    exr.channels = many_channels_and_bgr(others);
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("its header lists more than 64 channels"));
+}
+
+TEST_CASE("read_exr adds up the channels of every channel list, as tinyexr does",
+          "[core][image_io]") {
+    // Two lists of 40: tinyexr appends the second to the first.
+    HandmadeExr exr;
+    exr.channels = many_channels_and_bgr(37);
+    exr.channel_lists = 2;
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("its header lists more than 64 channels"));
+}
+
+TEST_CASE("read_exr refuses channels that decode to more than max_exr_decoded_bytes, saying so",
+          "[core][image_io]") {
+    // 8192 x 8192 is within max_image_pixels, but 5 channels of it at 4 bytes a sample are 1.25
+    // GiB, more than max_exr_decoded_bytes. Only the header: nothing is decoded.
+    static_assert(std::int64_t{5} * 8192 * 8192 * 4 > cs::max_exr_decoded_bytes);
+    HandmadeExr exr;
+    exr.window = {0, 0, 8191, 8191};
+    exr.channels = many_channels_and_bgr(2);
+    CHECK_THROWS_WITH(cs::read_exr_from_memory(handmade_exr(exr)),
+                      ContainsSubstring("bytes decoded"));
+}
+
+TEST_CASE("read_exr reads a data window whose origin is not zero", "[core][image_io]") {
+    const Box2i window = GENERATE(Box2i{3, 5, 4, 6}, Box2i{-7, -2, -6, -1});
+    CAPTURE(window.xmin, window.ymin);
+    check_2x2(cs::read_exr_from_memory(handmade_exr(window, bgr, bgr_2x2)));
+}
+
+TEST_CASE("read_exr_from_memory survives every truncation of a header with many channels",
+          "[core][image_io]") {
+    // The channel count walks the header itself: every prefix must be refused, never read past.
+    HandmadeExr exr;
+    exr.channels = many_channels_and_bgr(cs::max_exr_channels);
+    const std::vector<std::byte> whole = handmade_exr(exr);
+    for (std::size_t size = 0; size < whole.size(); ++size) {
+        CAPTURE(size);
+        CHECK_THROWS_AS(cs::read_exr_from_memory(std::span(whole).first(size)), std::runtime_error);
+    }
+}
+
+// --- Writes that fail at the last flush (M2-53) ------------------------------------------------
+
+#ifdef __linux__
+TEST_CASE("write_png, write_display_png and write_exr report a disk that fills at the last flush",
+          "[core][image_io]") {
+    // /dev/full opens and buffers a write, then fails when the stream flushes it: only closing
+    // the stream and checking it again shows the error.
+    const std::filesystem::path full = "/dev/full";
+    REQUIRE(std::filesystem::exists(full));
+    const cs::Image image(2, 2);
+    CHECK_THROWS_AS(cs::write_png(image, full, 8.0), std::runtime_error);
+    CHECK_THROWS_AS(cs::write_display_png(image, full), std::runtime_error);
+    CHECK_THROWS_AS(cs::write_exr(image, full), std::runtime_error);
+}
+#endif
 
 // --- Display PNG (M1-18) -------------------------------------------------------------------------
 //

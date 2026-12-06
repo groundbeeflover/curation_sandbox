@@ -3,6 +3,7 @@
 
 #include <cs/assets/asset_file.hpp>
 #include <cs/assets/project_assets.hpp>
+#include <cs/core/path_text.hpp>
 #include <cs/doc/document.hpp>
 
 #include <iostream>
@@ -29,7 +30,7 @@ void copy_asset(const fs::path& source, const fs::path& target, const doc::Asset
         return; // the same name holds the same content
     }
     if (!fs::is_regular_file(fs::symlink_status(source))) {
-        std::cerr << "curation: warning: " << source.string()
+        std::cerr << "curation: warning: " << path_text(source)
                   << " is missing or not a regular file, so it is not copied\n";
         return;
     }
@@ -40,12 +41,12 @@ void copy_asset(const fs::path& source, const fs::path& target, const doc::Asset
     try {
         const assets::AssetName stored = assets::store_image(source, target.parent_path());
         if (stored.sha256 != name.sha256 || stored.extension != name.extension) {
-            std::cerr << "curation: warning: " << source.string()
+            std::cerr << "curation: warning: " << path_text(source)
                       << " does not hold the image its name says, so it is not copied\n";
         }
     } catch (const std::invalid_argument& error) {
-        std::cerr << "curation: warning: " << source.string() << " is not copied: " << error.what()
-                  << '\n';
+        std::cerr << "curation: warning: " << path_text(source)
+                  << " is not copied: " << error.what() << '\n';
     }
 }
 

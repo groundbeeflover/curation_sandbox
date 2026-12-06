@@ -5,6 +5,8 @@
 #include <cs/assets/asset_file.hpp>
 #include <cs/assets/texture.hpp>
 
+#include <cs/core/path_text.hpp>
+
 #include "sha256.hpp"
 
 #include <algorithm>
@@ -28,15 +30,8 @@ constexpr std::size_t read_chunk_bytes = std::size_t{1} << 20;
 // never share the temporary file: the second finds the asset whole and writes nothing.
 std::mutex writing;
 
-// A path for a message, in UTF-8: path::string() can throw on Windows for a name outside the
-// code page, which would replace the error being reported.
-std::string shown(const fs::path& path) {
-    const std::u8string text = path.u8string();
-    return {reinterpret_cast<const char*>(text.data()), text.size()};
-}
-
 std::invalid_argument too_large(const fs::path& source) {
-    return std::invalid_argument(shown(source) + " is larger than the " +
+    return std::invalid_argument(path_text(source) + " is larger than the " +
                                  std::to_string(max_texture_file_bytes >> 20) +
                                  " MiB an image file may be");
 }
@@ -44,10 +39,11 @@ std::invalid_argument too_large(const fs::path& source) {
 // The source's extension without its dot, in lower case: "Photo.JPG" gives "jpg". Only ASCII
 // letters change; anything else is left for asset_file to refuse.
 std::string lower_case_extension(const fs::path& source) {
-    const std::u8string dotted = source.extension().u8string(); // ".JPG", or empty
+    // path_text, as u8string() throws on Windows for a name that is not valid UTF-16.
+    const std::string dotted = path_text(source.extension()); // ".JPG", or empty
     std::string extension;
     for (std::size_t i = 1; i < dotted.size(); ++i) {
-        const auto c = static_cast<char>(dotted[i]);
+        const char c = dotted[i];
         extension.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
     }
     return extension;
@@ -58,7 +54,7 @@ std::string lower_case_extension(const fs::path& source) {
 std::vector<std::byte> read_and_hash(const fs::path& source, std::uintmax_t size, Sha256& hash) {
     std::ifstream file(source, std::ios::binary);
     if (!file) {
-        throw std::runtime_error("cannot read " + shown(source));
+        throw std::runtime_error("cannot read " + path_text(source));
     }
     std::vector<std::byte> bytes;
     bytes.reserve(static_cast<std::size_t>(size));
@@ -74,7 +70,7 @@ std::vector<std::byte> read_and_hash(const fs::path& source, std::uintmax_t size
         bytes.insert(bytes.end(), got.begin(), got.end());
     }
     if (file.bad()) {
-        throw std::runtime_error("cannot read " + shown(source));
+        throw std::runtime_error("cannot read " + path_text(source));
     }
     return bytes;
 }
@@ -85,7 +81,7 @@ void write_file(const fs::path& path, std::span<const std::byte> bytes) {
               static_cast<std::streamsize>(bytes.size()));
     out.close();
     if (!out) {
-        throw std::runtime_error("cannot write " + shown(path));
+        throw std::runtime_error("cannot write " + path_text(path));
     }
 }
 
@@ -117,10 +113,10 @@ AssetName store_image(const fs::path& source, const fs::path& assets_folder) {
     std::error_code error;
     const bool regular = fs::is_regular_file(source, error);
     if (error) {
-        throw std::runtime_error("cannot read " + shown(source) + ": " + error.message());
+        throw std::runtime_error("cannot read " + path_text(source) + ": " + error.message());
     }
     if (!regular) {
-        throw std::invalid_argument(shown(source) + " is not a file");
+        throw std::invalid_argument(path_text(source) + " is not a file");
     }
     const std::uintmax_t size = fs::file_size(source);
     if (size > max_texture_file_bytes) {
@@ -135,9 +131,9 @@ AssetName store_image(const fs::path& source, const fs::path& assets_folder) {
         file = asset_file(assets_folder, name.sha256, name.extension);
         (void)load_texture_from_memory(bytes);
     } catch (const std::invalid_argument& e) { // asset_file: the extension
-        throw std::invalid_argument(shown(source) + ": " + e.what());
+        throw std::invalid_argument(path_text(source) + ": " + e.what());
     } catch (const std::runtime_error& e) { // load_texture: not an image it decodes
-        throw std::invalid_argument(shown(source) + ": " + e.what());
+        throw std::invalid_argument(path_text(source) + ": " + e.what());
     }
 
     const std::scoped_lock lock(writing);
