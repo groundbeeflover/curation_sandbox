@@ -1250,3 +1250,63 @@ TEST_CASE("a project's definitions are read as strictly as a library file's", "[
     document["library"]["finishes"][0]["id"] = "Frame Oak";
     check_rejected(document, "library.finishes[0].id");
 }
+
+// ---- Review of the pull request ----------------------------------------------------------------
+
+TEST_CASE("a frame style's profile must not cross or touch itself", "[doc][library]") {
+    SECTION("two edges cross, although the net area is positive") {
+        Json style = style_json();
+        style["profile"] =
+            Json::array({Json::array({0.0, 0.2}), Json::array({1.0, 0.2}), Json::array({1.0, 1.0}),
+                         Json::array({0.5, 0.0}), Json::array({0.0, 1.0})});
+        check_style_rejected_at(style, "profile");
+        CHECK_THAT(std::string(style_rejection(style)->what()),
+                   ContainsSubstring("must not cross or touch itself"));
+    }
+    SECTION("a point lies on an edge that is not its neighbour") {
+        Json style = style_json();
+        style["profile"] =
+            Json::array({Json::array({0.0, 0.0}), Json::array({1.0, 0.0}), Json::array({0.0, 0.5}),
+                         Json::array({1.0, 1.0}), Json::array({0.0, 1.0})});
+        check_style_rejected_at(style, "profile");
+    }
+    SECTION("a concave profile that does not cross itself is accepted") {
+        Json style = style_json();
+        style["profile"] =
+            Json::array({Json::array({0.0, 0.0}), Json::array({1.0, 0.0}), Json::array({1.0, 1.0}),
+                         Json::array({0.5, 0.3}), Json::array({0.0, 1.0})});
+        CHECK_FALSE(style_rejection(style).has_value());
+    }
+}
+
+TEST_CASE("a definition file whose name ends in .JSON is refused, not skipped", "[doc][library]") {
+    const TempFolder folder("library_upper_case_extension");
+    write_finish(folder.path(), "frame-oak", finish_json());
+    write_file(folder.path() / "frames" / "test-box.JSON", text_of(style_json()));
+    const std::optional<ProjectError> error = load_rejection(folder.path());
+    REQUIRE(error.has_value());
+    CHECK_THAT(std::string(error->what()), ContainsSubstring("test-box.JSON"));
+    CHECK_THAT(std::string(error->what()), ContainsSubstring("in lower case"));
+}
+
+TEST_CASE("a framing's own width must be greater than its style's rebate when the project holds "
+          "the style",
+          "[doc][library]") {
+    DocumentData data = framed_exhibits({"modern-oak-strip"});
+    data.library = missing_definitions(data, built_in_library());
+    REQUIRE(data.library.find_frame_style("modern-oak-strip")->rebate_m == 0.005);
+    Framing& framing = *data.entities.at(entity_id(1)).framing;
+
+    framing.width_m = 0.005;
+    std::optional<ProjectError> error =
+        rejection_by([&] { return parse_project_json(to_project_json(Document(data))); });
+    check_error_at(error, "project.json", "entities[1].framing.width_m");
+
+    framing.width_m = 0.006;
+    CHECK(parse_project_json(to_project_json(Document(data))) == Document(data));
+
+    // Without the style in the project's library there is no rebate to compare with.
+    framing.width_m = 0.001;
+    data.library = Library{};
+    CHECK(parse_project_json(to_project_json(Document(data))) == Document(data));
+}

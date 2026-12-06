@@ -50,13 +50,16 @@ struct Finish {
 struct FrameStyle {
     std::string name;
     // The moulding's cross-section, scaled by width_m and depth_m: a closed polygon of 3 to
-    // max_profile_points points, without repeating the first at the end, enclosing an area.
+    // max_profile_points points, without repeating the first at the end, that does not cross or
+    // touch itself and encloses an area.
     // x runs across the member from its inner (sight) edge, 0, to its outer edge, 1; y from the
     // back, against the wall, 0, to the front, 1. Each coordinate is in [0, 1].
     std::vector<Vec2> profile;
-    double width_m = 0.0;   // > 0: the member's width, seen from the front
-    double depth_m = 0.0;   // > 0: from the wall to the frame's front
-    double rebate_m = 0.0;  // >= 0 and < width_m: how far the frame overlaps the work (or its mat)
+    double width_m = 0.0; // > 0: the member's width, seen from the front
+    double depth_m = 0.0; // > 0: from the wall to the frame's front
+    // >= 0 and < width_m: how far the frame overlaps the work (or its mat). A Framing's own
+    // width_m must be greater too, when the project's library holds the style.
+    double rebate_m = 0.0;
     double gap_m = 0.0;     // >= 0: a floater's gap between the work and the frame; then rebate_m
                             // is 0
     LibraryId finish;       // a Finish in the same library
@@ -111,7 +114,8 @@ struct Library {
 //                                   "roughness": 0.55, "metalness": 0.0 }
 //
 // Reading is as strict as for project.json (project_io.hpp), and each frame style's finish must
-// be one of the folder's finishes. Other files are ignored, and so is a missing frames/ or
+// be one of the folder's finishes. A name ending in ".JSON" or another case than ".json" is
+// refused rather than skipped. Other files are ignored, and so is a missing frames/ or
 // finishes/ folder. Throws ProjectError (project_io.hpp), whose what() is
 // "<file>: <json path>: <problem>", for a definition that is invalid, larger than
 // max_definition_file_bytes, or not a regular file (a link is refused), and for more than

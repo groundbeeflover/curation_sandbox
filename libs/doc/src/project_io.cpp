@@ -150,6 +150,48 @@ bool neighbours_differ(const std::vector<Vec2>& points, bool closed) {
     return !closed || points.size() < 2 || has_direction(points.back(), points.front());
 }
 
+// Which side of the line from a to b the point c is on: > 0 left, < 0 right, 0 on it.
+double side(const Vec2& a, const Vec2& b, const Vec2& c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+// c lies within the bounding box of a and b (used once c is known to be on their line).
+bool within(const Vec2& a, const Vec2& b, const Vec2& c) {
+    return std::min(a.x, b.x) <= c.x && c.x <= std::max(a.x, b.x) && std::min(a.y, b.y) <= c.y &&
+           c.y <= std::max(a.y, b.y);
+}
+
+// The segments ab and cd touch or cross.
+bool segments_meet(const Vec2& a, const Vec2& b, const Vec2& c, const Vec2& d) {
+    const double d1 = side(c, d, a);
+    const double d2 = side(c, d, b);
+    const double d3 = side(a, b, c);
+    const double d4 = side(a, b, d);
+    if (((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+        ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))) {
+        return true;
+    }
+    return (d1 == 0.0 && within(c, d, a)) || (d2 == 0.0 && within(c, d, b)) ||
+           (d3 == 0.0 && within(a, b, c)) || (d4 == 0.0 && within(a, b, d));
+}
+
+// A closed polygon whose edges meet only where neighbours share a point. Quadratic in the number
+// of points, which max_profile_points bounds.
+bool is_simple(const std::vector<Vec2>& points) {
+    const std::size_t n = points.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = i + 2; j < n; ++j) {
+            if (i == 0 && j == n - 1) {
+                continue; // the last edge and the first share points[0]
+            }
+            if (segments_meet(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Twice the signed area of a closed polygon: positive when its points run counter-clockwise.
 double twice_signed_area(const std::vector<Vec2>& points) {
     double sum = 0.0;
@@ -206,6 +248,7 @@ void describe(auto& v, Is<FrameStyle> auto& s) {
     v("glazing", s.glazing);
     v.check(neighbours_differ(s.profile, true), "profile",
             "must not repeat a point next to itself, nor the first point at the end");
+    v.check(is_simple(s.profile), "profile", "must not cross or touch itself");
     v.check(twice_signed_area(s.profile) > 2.0 * min_profile_area, "profile",
             "must enclose an area of at least 1e-6 of the unit square, its points running "
             "counter-clockwise");
@@ -1053,6 +1096,18 @@ DocumentData read_document(const std::string& where, std::string_view text) {
         r.fail_at("entities[" + std::to_string(it - r.entity_order.begin()) + "]." +
                       problem->member(),
                   problem->problem());
+    }
+    // A framing's own width must leave room for its style's rebate, when the project holds the
+    // style; entities in the order of the file.
+    for (std::size_t i = 0; i < r.entity_order.size(); ++i) {
+        const Entity& entity = data.entities.at(r.entity_order[i]);
+        const FrameStyle* style =
+            entity.framing ? data.library.find_frame_style(entity.framing->style) : nullptr;
+        if (style && entity.framing->width_m && *entity.framing->width_m <= style->rebate_m) {
+            r.fail_at("entities[" + std::to_string(i) + "].framing.width_m",
+                      "must be greater than the frame style's rebate_m, " +
+                          number_text(style->rebate_m));
+        }
     }
     return data;
 }

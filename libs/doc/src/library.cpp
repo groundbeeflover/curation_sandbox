@@ -55,7 +55,17 @@ std::string read_definition_file(const fs::path& file, const std::string& where)
     return text;
 }
 
-// Reads every <folder>/<kind>/*.json into `out`, in order of file name, with `parse`.
+// The extension is ".json" in any case: ".json", ".JSON", ".Json".
+bool is_json_in_any_case(const fs::path& file) {
+    const std::string extension = path_text(file.extension());
+    return extension.size() == 5 &&
+           std::equal(extension.begin(), extension.end(), ".json", [](char c, char lower) {
+               return (c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) == lower;
+           });
+}
+
+// Reads every <folder>/<kind>/*.json into `out`, in order of file name, with `parse`. A name
+// ending in ".JSON" or another case is refused rather than skipped, so it is not lost silently.
 template <class T, class Parse>
 void load_definitions(const fs::path& folder, std::string_view kind, std::size_t max_count,
                       Parse parse, std::map<LibraryId, T>& out) {
@@ -73,7 +83,7 @@ void load_definitions(const fs::path& folder, std::string_view kind, std::size_t
     }
     std::vector<fs::path> files;
     for (const fs::directory_entry& entry : fs::directory_iterator(directory)) {
-        if (entry.path().extension() == ".json") {
+        if (is_json_in_any_case(entry.path())) {
             if (files.size() == max_count) {
                 throw ProjectError(path_text(directory), "",
                                    "more than " + std::to_string(max_count) + " definitions");
@@ -84,6 +94,9 @@ void load_definitions(const fs::path& folder, std::string_view kind, std::size_t
     std::sort(files.begin(), files.end());
     for (const fs::path& file : files) {
         const std::string where = path_text(file);
+        if (file.extension() != ".json") {
+            throw ProjectError(where, "", "the file's name must end in \".json\", in lower case");
+        }
         const std::string id = path_text(file.stem());
         if (!is_library_id(id)) {
             throw ProjectError(where, "",
