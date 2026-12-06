@@ -238,12 +238,12 @@ Uuid uuid(std::string_view text) {
 }
 
 Uuid entity_id(std::size_t n) {
-    char text[40];
+    char text[48]; // 24 characters, up to 16 hex digits and the null: room for any size_t
     std::snprintf(text, sizeof text, "01932f5e-8a00-7000-8000-%012zx", n + 1);
     return uuid(text);
 }
 Uuid work_id(std::size_t n) {
-    char text[40];
+    char text[48]; // 24 characters, up to 16 hex digits and the null: room for any size_t
     std::snprintf(text, sizeof text, "01932f5e-7f00-7000-8000-%012zx", n + 1);
     return uuid(text);
 }
