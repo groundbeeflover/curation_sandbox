@@ -45,9 +45,13 @@ TEST_CASE("linear values become 8-bit sRGB values", "[core][image][accuracy]") {
 
 namespace {
 
+// A file of this test's own under the working directory, which CTest sets to the module's build
+// folder, so two presets or two worktrees testing at once never share it (the system's temporary
+// folder is shared by all of them). Removed first, in case an earlier run crashed.
 std::filesystem::path temp_file(const std::string& name) {
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / ("cs_core_test_image_" + name);
+    const std::filesystem::path folder = std::filesystem::current_path() / "core_test_scratch";
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / ("test_image_" + name);
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
     return path;
