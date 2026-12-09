@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Standard tier's forward pass (libs/gpu/include/cs/gpu/standard_tier.hpp): every instance of
-// the scene, lit exactly by every luminaire, without shadows, into one HDR target whose RGB is
-// radiance in nits and whose A is illuminance in lux.
+// the scene, lit exactly by every luminaire, each through its shadow map (shadows.hpp), into one
+// HDR target whose RGB is radiance in nits and whose A is illuminance in lux.
 //
 // There is no vertex input: the vertex shader reads the scene's buffers through their device
 // addresses (cs/gpu/scene.hpp). Each instance is one indexed draw whose vertexOffset is its mesh's
@@ -52,6 +52,8 @@ struct MaterialData {
 // the tier's one sampler: trilinear, clamped to the edge.
 [[vk::binding(0, 0)]] Texture2D<float4> albedo_texture;
 [[vk::binding(1, 0)]] SamplerState albedo_sampler;
+// The lights' shadow maps (cs/gpu/shadows.hpp), read texel by texel: the same in every set.
+[[vk::binding(2, 0)]] Texture2D<float> shadow_atlas;
 
 // cs::gpu's push constants for this pass: 120 bytes.
 struct ForwardPush {
@@ -115,7 +117,8 @@ float4 fragment_main(Varyings input, uniform ForwardPush push) : SV_Target {
     if (dot(normal, push.eye.xyz - input.position_m * push.eye.w) < 0.0)
         normal = -normal;
 
-    const DirectLight light = direct_light(input.position_m, normal, push.lights, push.light_count);
+    const DirectLight light =
+        direct_light(input.position_m, normal, push.lights, push.light_count, shadow_atlas);
     return float4(albedo * (1.0 / 3.14159265358979) * light.coloured_lux, light.lux);
 }
 

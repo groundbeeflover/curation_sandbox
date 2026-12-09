@@ -4,15 +4,18 @@
 // The Standard tier: exact direct light, rasterised
 // -------------------------------------------------
 // The default display tier (ADR 0002). Its first pass draws every instance of a Scene and lights
-// each pixel's surface exactly from every luminaire of the world, as points, without shadows:
+// each pixel's surface exactly from every luminaire of the world, as points, each in its shadow
+// map (shadows.hpp):
 //
-//     E = sum over lights of I(direction) * cos(theta) / d^2          (lux)
-//     L = albedo / pi * sum over lights of colour * I * cos(theta) / d^2   (nits)
+//     E = sum over lights of V * I(direction) * cos(theta) / d^2          (lux)
+//     L = albedo / pi * sum over lights of colour * V * I * cos(theta) / d^2   (nits)
 //
 // with I the light's intensity in candela towards the surface, theta the angle between the
-// surface's normal and the direction to the light, d the distance and colour the light's linear
-// Rec. 709 RGB of luminance 1 (cs::cct_to_linear_rgb of its colour temperature, as in the
-// engine). A light behind the surface (cos theta <= 0) adds nothing. Surfaces are Lambertian:
+// surface's normal and the direction to the light, d the distance, V the fraction of the shadow
+// map's filter that sees the light (1 in the open, 0 in a shadow, between them within
+// shadow_footprint_m of a shadow's edge) and colour the light's linear Rec. 709 RGB of luminance 1
+// (cs::cct_to_linear_rgb of its colour temperature, as in the engine). A light behind the surface
+// (cos theta <= 0) adds nothing. Surfaces are Lambertian:
 // their albedo is the material's base colour, or for a painting with a texture the texture's
 // texel, sampled trilinearly; it is clamped to [0, 1], NaN to 0, as the engine clamps it. The
 // engine gives paintings their PaintingBrdf (a specular lobe and a coat) instead, so their
@@ -40,14 +43,18 @@
 #include <cs/gpu/scene.hpp>
 #include <cs/world/world.hpp>
 
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace cs::gpu {
+
+class ShadowAtlas; // shadows.hpp
 
 // ---- Lights as the shader reads them -----------------------------------------------------------
 //
@@ -91,9 +98,11 @@ inline constexpr std::uint32_t profile_entries = profile_core_entries + profile_
 // the benchmark gallery (ADR 0002).
 inline constexpr std::size_t max_standard_lights = 1024;
 
-// One light, as the shader reads it: 80 bytes, its vec3 + float pairs laid out alike in C++ and
+// One light, as the shader reads it: 96 bytes, its vec3 + float pairs laid out alike in C++ and
 // in Slang's natural layout. The axes are the luminaire's, in the world: unit and right-handed,
-// z along the beam (light::Luminaire).
+// z along the beam (light::Luminaire). The shadow fields place its map in the shadow atlas
+// (shadows.hpp says how); make_light_table leaves them 0, which means no map, and
+// assign_shadow_maps sets them.
 struct LightData {
     glm::vec3 position_m{0.0f};
     float peak_cd = 0.0f; // the intensity on the axis
@@ -102,14 +111,19 @@ struct LightData {
     glm::vec3 axis_y{0.0f, 1.0f, 0.0f};
     float lit_end = 0.0f; // sin(theta / 2) beyond which nothing is emitted
     glm::vec3 axis_z{0.0f, 0.0f, 1.0f};
-    std::uint32_t profile = 0; // its table's first entry in LightTable::profiles
-    glm::vec3 colour{1.0f};    // linear Rec. 709 RGB of luminance 1
+    std::uint32_t profile = 0;     // its table's first entry in LightTable::profiles
+    glm::vec3 colour{1.0f};        // linear Rec. 709 RGB of luminance 1
+    float shadow_scale = 0.0f;     // atlas uv per unit of x / z and y / z; 0: no shadow map
+    glm::vec2 shadow_centre{0.0f}; // the centre of its tile, in atlas uv
+    float shadow_extent = 0.0f;    // the largest |x / z| and |y / z| its map answers for
     std::uint32_t padding = 0;
 };
-static_assert(sizeof(LightData) == 80);
+static_assert(sizeof(LightData) == 96);
 static_assert(offsetof(LightData, peak_cd) == 12 && offsetof(LightData, core_end) == 28 &&
               offsetof(LightData, lit_end) == 44 && offsetof(LightData, profile) == 60 &&
-              offsetof(LightData, colour) == 64); // luminaire.slang's offsets
+              offsetof(LightData, colour) == 64 && offsetof(LightData, shadow_scale) == 76 &&
+              offsetof(LightData, shadow_centre) == 80 &&
+              offsetof(LightData, shadow_extent) == 88); // luminaire.slang's offsets
 
 // The lights of a world as the GPU holds them, in one buffer: every LightData, then every
 // profile (profile_entries floats each, the core then the taper). A spot's shape relative to its
@@ -133,10 +147,11 @@ struct StandardImages {
     std::vector<float> illuminance_lux; // width * height, row by row from the top: [y * width + x]
 };
 
-// Owns its pipeline, the lights' buffer, its descriptors and its images: the HDR image and a
-// depth image. It refers to the scene, which must outlive it; a changed world needs a new tier
-// (its lights are uploaded once). Destroy it before its Device, and only once every submission
-// of what record() recorded has finished: it frees everything at once, without waiting.
+// Owns its pipeline, the lights' buffer, its descriptors, its images (the HDR image and a depth
+// image) and its lights' shadow atlas (shadows.hpp). It refers to the scene, which must outlive
+// it; a changed world needs a new tier (its lights are uploaded once). Destroy it before its
+// Device, and only once every submission of what record() recorded has finished: it frees
+// everything at once, without waiting.
 class StandardTier {
   public:
     // RGB radiance in nits, A illuminance in lux (above). 32-bit floats: half floats would
@@ -162,17 +177,22 @@ class StandardTier {
     [[nodiscard]] VkImage hdr_image() const { return hdr_image_; }
     [[nodiscard]] VkImageView hdr_view() const { return hdr_view_; }
 
-    // Records one frame into a command buffer that is recording, outside any rendering. Before
-    // it, the frame waits for fragment and compute shader reads and transfer reads of the HDR
-    // image by earlier commands on the queue, so frames may follow one another without the
-    // caller's barriers; it discards what the image held. After it, the HDR image is in
-    // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, its writes visible to fragment and compute shader
-    // reads of later commands. Throws std::invalid_argument, before recording anything, for a
-    // camera the engine's path tracer would refuse: a position that is not finite, a forward or
-    // up that is not finite, is zero or is parallel to the other, a perspective
+    // Records one frame into a command buffer that is recording, outside any rendering. The
+    // first frame recorded renders the lights' shadow maps first; later frames reuse them, as
+    // neither the scene nor the lights can change, so command buffers must be submitted in the
+    // order they were recorded. Before it, the frame waits for fragment and compute shader reads
+    // and transfer reads of the HDR image by earlier commands on the queue, so frames may follow
+    // one another without the caller's barriers; it discards what the image held. After it, the HDR
+    // image is in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, its writes visible to fragment and
+    // compute shader reads of later commands. Throws std::invalid_argument, before recording
+    // anything, for a camera the engine's path tracer would refuse: a position that is not finite,
+    // a forward or up that is not finite, is zero or is parallel to the other, a perspective
     // vertical_fov_rad outside (0, pi) or an orthographic vertical_extent_m that is not finite
     // and positive.
     void record(VkCommandBuffer commands, const world::Camera& camera) const;
+
+    // How many shadow maps record() has rendered: the number of lights after the first frame.
+    [[nodiscard]] std::uint64_t shadow_maps_rendered() const;
 
     // Records a frame as above, submits it to the device's queue, waits up to a minute and reads
     // the HDR image back, leaving it as record() does. Throws as record() does, or
@@ -209,6 +229,10 @@ class StandardTier {
     VkImage depth_image_ = VK_NULL_HANDLE;
     VmaAllocation depth_allocation_ = VK_NULL_HANDLE;
     VkImageView depth_view_ = VK_NULL_HANDLE;
+
+    // Rendered by the first record(), which is const as the frame it records is: the maps it
+    // fills are a cache of what the scene and the lights already say.
+    std::unique_ptr<ShadowAtlas> shadows_;
 
     void create_images();
     void create_pipeline();

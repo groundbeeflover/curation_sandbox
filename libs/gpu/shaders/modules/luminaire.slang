@@ -10,8 +10,9 @@ module luminaire;
 public static const uint profile_core_entries = 1024;
 public static const uint profile_taper_entries = 256;
 
-// cs::gpu::LightData, 80 bytes; its float3 + scalar pairs have the same offsets in Slang's
-// natural layout as in C++.
+// cs::gpu::LightData, 96 bytes; its float3 + scalar pairs have the same offsets in Slang's
+// natural layout as in C++. The shadow fields place its map in the shadow atlas
+// (libs/gpu/include/cs/gpu/shadows.hpp).
 public struct LightData {
     public float3 position_m;
     public float peak_cd;
@@ -22,6 +23,9 @@ public struct LightData {
     public float3 axis_z;
     public uint profile; // the table's first entry in the profiles
     public float3 colour; // linear Rec. 709 of luminance 1
+    public float shadow_scale; // atlas uv per unit of x / z and y / z; 0: no shadow map
+    public float2 shadow_centre; // the centre of its tile, in atlas uv
+    public float shadow_extent; // the largest |x / z| and |y / z| its map answers for
     public uint padding;
 };
 

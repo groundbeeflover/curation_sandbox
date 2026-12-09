@@ -73,6 +73,17 @@ the Standard tier, and its ray tracing speeds up bakes and the GPU path tracer.
 | GPU path tracer against the CPU engine, same scene and seed policy | Path-traced | lux within 1%; FLIP at most 0.02 |
 | The engine against Radiance on CIE 171 test scenes we can reconstruct | Engine | within 3% (a spike decides which scenes; the standard is paywalled) |
 
+**Shadow edges** (M2-26). The Standard tier's direct-light tolerance does not hold within a shadow
+edge's filter footprint, and grid points there are excluded from that check. The engine's
+fixtures are points, so its shadow edges are sharp; the tier's shadow maps blur an edge with
+percentage-closer filtering, by design. The footprint on a surface is the shadow map's texel size
+at the point, times the filter's radius in texels, over the cosine of the angle between the
+surface's normal and the direction to the light: `shadow_footprint_m` in
+`libs/gpu/include/cs/gpu/shadows.hpp`, whose radius of 2.5 texels is the filter's 2 plus the half
+texel the point is moved along its normal before the comparison. A grid point is excluded when the
+engine's visibility of the light is not the same everywhere within that radius of it. Everywhere
+else, in light and in full shadow, the 2% holds.
+
 Published context: CIE 171's measured test rooms carry about ±13% measurement uncertainty, and
 DIALux evo reports within 1% on point-source cases. Our tolerances are tighter than what users
 can measure, so that regressions show up before users notice them.

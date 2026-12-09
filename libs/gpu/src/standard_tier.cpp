@@ -3,6 +3,7 @@
 #include "cs/gpu/standard_tier.hpp"
 
 #include "cs/gpu/pipeline.hpp"
+#include "cs/gpu/shadows.hpp"
 #include "upload.hpp"
 
 #include <cs/core/colour.hpp>
@@ -332,9 +333,14 @@ StandardTier::StandardTier(const Device& device, const Scene& scene,
                                     std::to_string(height) +
                                     " is larger than the device can allocate as one image");
 
-    const LightTable table = make_light_table(lights);
+    LightTable table = make_light_table(lights);
+    const ShadowLayout shadow_tiles =
+        shadow_layout(table.lights.size(), properties.limits.maxImageDimension2D);
+    assign_shadow_maps(table.lights, shadow_tiles);
     try {
         create_images();
+        shadows_ = std::make_unique<ShadowAtlas>(device, shadow_tiles, table.lights);
+        shadows_->set_scene(scene);
         upload_lights(table);
         create_descriptors();
         create_pipeline();
@@ -348,7 +354,12 @@ StandardTier::~StandardTier() {
     destroy();
 }
 
+std::uint64_t StandardTier::shadow_maps_rendered() const {
+    return shadows_->maps_rendered();
+}
+
 void StandardTier::destroy() noexcept {
+    shadows_.reset();
     const VkDevice device = device_->device();
     const VmaAllocator allocator = device_->allocator();
     vkDestroyPipeline(device, pipeline_, nullptr);
@@ -452,10 +463,12 @@ void StandardTier::create_descriptors() {
     check(vkCreateSampler(device, &sampler_info, nullptr, &sampler_), "creating the sampler",
           "StandardTier");
 
-    // standard.slang: binding 0 the albedo texture, binding 1 the sampler, fixed here.
-    const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
+    // standard.slang: binding 0 the albedo texture, binding 1 the sampler, fixed here, binding 2
+    // the shadow atlas, the same in every set.
+    const std::array<VkDescriptorSetLayoutBinding, 3> bindings{{
         {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &sampler_},
+        {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -468,7 +481,7 @@ void StandardTier::create_descriptors() {
     const std::span<const Texture> textures = scene_->textures();
     const auto set_count = static_cast<std::uint32_t>(textures.size() + 1);
     const std::array<VkDescriptorPoolSize, 2> sizes{{
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, set_count},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * set_count},
         {VK_DESCRIPTOR_TYPE_SAMPLER, set_count},
     }};
     VkDescriptorPoolCreateInfo pool_info{};
@@ -492,18 +505,26 @@ void StandardTier::create_descriptors() {
     texture_sets_.assign(sets.begin(), sets.end() - 1);
 
     std::vector<VkDescriptorImageInfo> images(set_count);
-    std::vector<VkWriteDescriptorSet> writes(set_count);
+    const VkDescriptorImageInfo atlas{VK_NULL_HANDLE, shadows_->view(),
+                                      VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
+    std::vector<VkWriteDescriptorSet> writes(2 * std::size_t{set_count});
     for (std::uint32_t i = 0; i < set_count; ++i) {
         images[i].imageView = i < textures.size() ? textures[i].view : white_view_;
         images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet = sets[i];
-        writes[i].dstBinding = 0;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        writes[i].pImageInfo = &images[i];
+        VkWriteDescriptorSet& texture = writes[2 * std::size_t{i}];
+        texture.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        texture.dstSet = sets[i];
+        texture.dstBinding = 0;
+        texture.descriptorCount = 1;
+        texture.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        texture.pImageInfo = &images[i];
+        VkWriteDescriptorSet& shadows = writes[2 * std::size_t{i} + 1];
+        shadows = texture;
+        shadows.dstBinding = 2;
+        shadows.pImageInfo = &atlas;
     }
-    vkUpdateDescriptorSets(device, set_count, writes.data(), 0, nullptr);
+    vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
+                           nullptr);
 }
 
 void StandardTier::create_pipeline() {
@@ -611,6 +632,9 @@ void StandardTier::record(VkCommandBuffer commands, const world::Camera& camera)
     push.materials = scene_->materials().address;
     push.lights = lights_address_;
     push.light_count = static_cast<std::uint32_t>(light_count_);
+
+    // The lights' shadow maps, the first time: the scene and the lights cannot change after.
+    shadows_->record(commands);
 
     // Both images start from UNDEFINED, discarding the last frame: after the reads of the HDR
     // image that may follow a frame (a tone-mapping or reduction pass, a readback), and after
