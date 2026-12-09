@@ -865,6 +865,48 @@ TEST_CASE("add_work: throws std::invalid_argument with no wall labelled A, or si
     }
 }
 
+// From the review of #174: a work is never hung with its centre off its wall. The centre line it
+// takes, the wall's or the project's, must be finite, greater than 0 and below the wall's top.
+TEST_CASE("add_work: throws std::invalid_argument when the centre line is not below the top of "
+          "wall A, and commits nothing",
+          "[editor][commands]") {
+    doc::IdGenerator ids = fixed_ids();
+
+    SECTION("the wall's own centre line: at or above the top, or not a height") {
+        const double bad = GENERATE(3.5, 3.5000001, 5.0, 0.0, -1.5, not_a_number, inf);
+        CAPTURE(bad);
+        doc::History history;
+        const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+        doc::Wall a = *entity_of(history.document(), room.walls[0]).wall;
+        a.centre_line_m = bad;
+        commit_set(history, room.walls[0], a);
+        const std::string before = doc::to_project_json(history.document());
+        CHECK_THROWS_AS(add_work(history.document(), ids, chart_image, 0.73, 0.92),
+                        std::invalid_argument);
+        CHECK_THROWS_AS(add_work_in_row(history.document(), ids, chart_image, 0.73, 0.92),
+                        std::invalid_argument);
+        CHECK(history.undo_count() == 2);
+        CHECK(doc::to_project_json(history.document()) == before);
+    }
+    SECTION("the project's centre line on a wall lower than it") {
+        doc::History history;
+        commit_new_room(history, ids, 6.0, 4.0, 1.2);
+        REQUIRE(history.document().settings().centre_line_m == 1.5);
+        CHECK_THROWS_WITH(add_work(history.document(), ids, chart_image, 0.73, 0.92),
+                          Catch::Matchers::ContainsSubstring("1.50 m") &&
+                              Catch::Matchers::ContainsSubstring("1.20 m"));
+    }
+    SECTION("just below the top is taken") {
+        doc::History history;
+        const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+        doc::Wall a = *entity_of(history.document(), room.walls[0]).wall;
+        a.centre_line_m = 3.4999;
+        commit_set(history, room.walls[0], a);
+        const WorkIds made = commit_add_work(history, ids, 0.73, 0.92, "Test chart");
+        CHECK(on_wall_of(entity_of(history.document(), made.exhibit)).centre_height_m == 3.4999);
+    }
+}
+
 // From the code review: what add_work makes must be a document the project file can hold, so a
 // title or an image name the loader would refuse is refused here, before anything is committed.
 TEST_CASE("add_work: a title longer than doc::max_string_bytes, or an image that is not an asset "
@@ -1474,7 +1516,11 @@ TEST_CASE("add_spot_for: throws std::invalid_argument unless the entity is an ex
     SECTION("a ceiling no more than 1.6 m above the floor") {
         const double ceiling_m = GENERATE(1.6, 1.2);
         CAPTURE(ceiling_m);
-        commit_new_room(history, ids, 6.0, 4.0, ceiling_m);
+        const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, ceiling_m);
+        // A centre line on these low walls, which the project's 1.5 m is not on all of (#174).
+        doc::Wall a = *entity_of(history.document(), room.walls[0]).wall;
+        a.centre_line_m = 1.0;
+        commit_set(history, room.walls[0], a);
         const WorkIds work = commit_add_work(history, ids, 0.3, 0.2);
         CHECK_THROWS_AS(add_spot_for(history.document(), ids, work.exhibit), std::invalid_argument);
     }

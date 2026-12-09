@@ -2,9 +2,10 @@
 
 // A centre line for each wall (#174, M2-42): Wall::centre_line_m, written as the wall's
 // "centreLine_m" when it is set and left out when it is not, so that every project written before
-// it reads and writes as it did. It is checked as the project's centre line is: finite and greater
-// than 0. The 140 to 160 cm of ADR 0006 is the UI's range, not the file's. The tests edit the
-// skeleton scene's project.json (tests/scenes/skeleton/), whose four walls have none.
+// it reads and writes as it did. It is checked as the project's centre line is, finite and greater
+// than 0, and must be below the wall's height_m. The 140 to 160 cm of ADR 0006 is the UI's range,
+// not the file's. The tests edit the skeleton scene's project.json (tests/scenes/skeleton/), whose
+// four walls have none.
 
 #include <cs/doc/components.hpp>
 #include <cs/doc/document.hpp>
@@ -222,10 +223,25 @@ TEST_CASE("wall centre line: saving one that is not finite or not positive throw
     CHECK_FALSE(std::filesystem::exists(folder.path() / "project.json.tmp"));
 }
 
-TEST_CASE("wall centre line: any finite value greater than 0 is accepted; 140 to 160 cm is the "
-          "UI's range, not the file's",
+TEST_CASE("wall centre line: at or above the wall's top it is refused with its JSON path",
           "[doc][project_io]") {
-    const double value = GENERATE(1.4, 1.6, 1e-9, 0.5, 3.0, 1e6);
+    // A work hung on it would have its centre off the wall (the review of #174). The skeleton's
+    // walls are 3.5 m high.
+    const double value = GENERATE(3.5, 3.5000000000000004, 3.6, 1e6);
+    CAPTURE(value);
+    const Edited edited = with_centre_line("C", value);
+    check_refused(edited.text, edited.json_path);
+    try {
+        parse_project_json(edited.text);
+    } catch (const ProjectError& error) {
+        CHECK_THAT(error.what(), ContainsSubstring("height_m"));
+    }
+}
+
+TEST_CASE("wall centre line: any finite value greater than 0 and below the wall's top is "
+          "accepted; 140 to 160 cm is the UI's range, not the file's",
+          "[doc][project_io]") {
+    const double value = GENERATE(1.4, 1.6, 1e-9, 0.5, 3.0, 3.4999999999999996);
     CAPTURE(value);
     const Edited edited = with_centre_line("D", value);
     const Document document = parse_project_json(edited.text);

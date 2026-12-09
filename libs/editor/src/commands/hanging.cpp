@@ -107,16 +107,26 @@ AddedWork add_work(const doc::Document& document, doc::IdGenerator& ids, const d
     }
     const doc::Wall& wall = *document.find_entity(*wall_id)->wall;
     const geom::FaceFrame face = detail::face_frame(wall, doc::WallFace::a);
+    // The work's centre is on the wall: the centre line is a height on it, below its top.
+    const double centre_line_m = wall.centre_line_m.value_or(document.settings().centre_line_m);
+    if (!std::isfinite(centre_line_m) || !(centre_line_m > 0.0) ||
+        !(centre_line_m < wall.height_m)) {
+        // Said to the curator as it is (Works > Add painting), as add_work_in_row's full wall is.
+        const std::string label(default_wall_label);
+        throw std::invalid_argument("Wall " + label + " is " + metres(wall.height_m) +
+                                    " high, so a work cannot hang " +
+                                    "with its centre at the centre line, " + metres(centre_line_m) +
+                                    ". Start a new project with a higher wall " + label + ".");
+    }
 
     doc::Entity exhibit;
     exhibit.name = title.empty() ? "Work" : title;
     exhibit.framing.emplace().style = default_frame_style;
-    exhibit.placement = doc::OnWall{
-        .wall = *wall_id,
-        .face = doc::WallFace::a,
-        .distance_m = face.length_m / 2.0,
-        .centre_height_m = wall.centre_line_m.value_or(document.settings().centre_line_m),
-        .stand_off_m = default_stand_off_m};
+    exhibit.placement = doc::OnWall{.wall = *wall_id,
+                                    .face = doc::WallFace::a,
+                                    .distance_m = face.length_m / 2.0,
+                                    .centre_height_m = centre_line_m,
+                                    .stand_off_m = default_stand_off_m};
     doc::Transaction transaction(document, title.empty() ? "Add work" : "Add " + title);
 
     doc::Work work;

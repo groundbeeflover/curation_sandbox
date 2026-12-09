@@ -47,7 +47,8 @@ struct AddedWork {
 // Throws std::invalid_argument unless width_m and height_m are finite and greater than 0, the
 // image names an asset as the project file does (a SHA-256 of 64 lowercase hexadecimal digits,
 // an extension of 1 to 8 characters from a-z and 0-9), the title is at most doc::max_string_bytes
-// long, and the document has a wall labelled default_wall_label.
+// long, the document has a wall labelled default_wall_label, and the centre line the work takes
+// is finite, greater than 0 and less than that wall's height_m, so that its centre is on the wall.
 AddedWork add_work(const doc::Document& document, doc::IdGenerator& ids, const doc::AssetRef& image,
                    double width_m, double height_m, std::string title = {});
 
