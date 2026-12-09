@@ -14,6 +14,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cs::geom {
@@ -109,7 +110,7 @@ void require_simple(std::span<const glm::dvec2> outline, const char* function) {
 // A face of a room: the outline's points at height z_m, with the given triangles, facing up or
 // down, with UVs (x, y) facing up and (x, -y) facing down.
 Mesh outline_face(std::span<const glm::dvec2> outline, double z_m,
-                  const std::vector<std::uint32_t>& triangles, bool facing_up) {
+                  std::vector<std::uint32_t> triangles, bool facing_up) {
     const double flip = facing_up ? 1.0 : -1.0;
     Mesh mesh;
     for (const glm::dvec2 p : outline) {
@@ -117,7 +118,7 @@ Mesh outline_face(std::span<const glm::dvec2> outline, double z_m,
         mesh.normals.emplace_back(0.0, 0.0, flip);
         mesh.uvs.emplace_back(p.x, flip * p.y);
     }
-    mesh.indices = triangles;
+    mesh.indices = std::move(triangles);
     if (!facing_up) {
         for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
             std::swap(mesh.indices[t + 1], mesh.indices[t + 2]);

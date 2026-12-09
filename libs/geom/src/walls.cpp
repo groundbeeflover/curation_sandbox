@@ -125,9 +125,8 @@ void join(glm::dvec2 point, std::vector<Arm>& arms, std::vector<Plan>& plans,
         const double sine = cross(p.out, q.out);
         if (std::abs(sine) <= parallel_sine) {
             if (glm::dot(p.out, q.out) > 0.0) {
-                for (const auto [one, other] : {std::pair{p.wall, q.wall}, {q.wall, p.wall}}) {
-                    results[one].problem =
-                        sentence("it runs over wall ", other, " from the end they share");
+                for (const std::size_t wall : {p.wall, q.wall}) {
+                    results[wall].problem = "it runs over another wall from the end they share";
                 }
                 continue;
             }
@@ -198,43 +197,38 @@ std::string check_openings(const Wall& wall, const Plan& plan, std::vector<Hole>
     const double lowest = std::max({0.0, along(plan.a_start), along(plan.b_start)});
     const double highest = std::min({plan.length_m, along(plan.a_end), along(plan.b_end)});
 
-    std::vector<std::size_t> order(wall.openings.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    for (std::size_t i = 0; i < wall.openings.size(); ++i) {
-        const Opening& o = wall.openings[i];
+    for (const Opening& o : wall.openings) {
+        if (!std::isfinite(o.offset_m)) {
+            return sentence("an opening's offset must be finite, not ", o.offset_m);
+        }
+        // Named by where it is, which is how a curator knows it.
+        const std::string opening = sentence("the opening at ", o.offset_m, " m along the wall");
         if (!(std::isfinite(o.width_m) && o.width_m > 0.0)) {
-            return sentence("opening ", i, " must have a positive width, not ", o.width_m);
+            return sentence(opening, " must have a positive width, not ", o.width_m);
         }
         if (!(std::isfinite(o.height_m) && o.height_m > 0.0)) {
-            return sentence("opening ", i, " must have a positive height, not ", o.height_m);
+            return sentence(opening, " must have a positive height, not ", o.height_m);
         }
         if (!(std::isfinite(o.sill_m) && o.sill_m >= 0.0)) {
-            return sentence("opening ", i, " must have a sill of at least 0, not ", o.sill_m);
-        }
-        if (!std::isfinite(o.offset_m)) {
-            return sentence("opening ", i, " must have a finite offset, not ", o.offset_m);
+            return sentence(opening, " must have a sill of at least 0, not ", o.sill_m);
         }
         if (!(o.offset_m > lowest && o.offset_m + o.width_m < highest)) {
-            return sentence("opening ", i, " (", o.offset_m, " to ", o.offset_m + o.width_m,
-                            " m along the wall) must lie between ", lowest, " and ", highest,
+            return sentence(opening, " (to ", o.offset_m + o.width_m, " m) must lie between ",
+                            lowest, " and ", highest,
                             " m, where both faces are, clear of the wall's ends and joints");
         }
         if (!(o.sill_m + o.height_m <= wall.height_m)) {
-            return sentence("opening ", i, " reaches ", o.sill_m + o.height_m,
+            return sentence(opening, " reaches ", o.sill_m + o.height_m,
                             " m, above the wall's top at ", wall.height_m, " m");
         }
-    }
-    std::ranges::sort(order, {}, [&](std::size_t i) { return wall.openings[i].offset_m; });
-    for (std::size_t k = 0; k < order.size(); ++k) {
-        const Opening& o = wall.openings[order[k]];
-        if (k > 0) {
-            const Opening& before = wall.openings[order[k - 1]];
-            if (!(before.offset_m + before.width_m < o.offset_m)) {
-                return sentence("opening ", order[k - 1], " overlaps or touches opening ",
-                                order[k]);
-            }
-        }
         holes.push_back({o.offset_m, o.offset_m + o.width_m, o.sill_m, o.sill_m + o.height_m});
+    }
+    std::ranges::sort(holes, {}, &Hole::from_m);
+    for (std::size_t k = 1; k < holes.size(); ++k) {
+        if (!(holes[k - 1].to_m < holes[k].from_m)) {
+            return sentence("the openings at ", holes[k - 1].from_m, " and ", holes[k].from_m,
+                            " m along the wall overlap or touch");
+        }
     }
     return {};
 }
@@ -288,33 +282,35 @@ WallMesh build(const Wall& wall, const Plan& plan, const std::vector<Hole>& hole
         const std::vector<glm::dvec2>& rail = a ? rail_a : rail_b;
         const FaceFrame frame = wall_face_frame(plan.start, plan.end, wall.thickness_m, side);
         Mesh& mesh = a ? result.face_a : result.face_b;
-        const auto add_column = [&](std::size_t near, std::vector<double> near_z, std::size_t far,
-                                    std::vector<double> far_z) {
-            // Face A runs from the wall's end on the left to its start, seen from the front.
-            if (a) {
-                std::swap(near, far);
-                std::swap(near_z, far_z);
-            }
+        // The column between point c and the next, with corners at these heights above each.
+        const auto add_column = [&](std::size_t c, const std::vector<double>& near_z,
+                                    const std::vector<double>& far_z) {
+            // Seen from the front, face B runs from the wall's start on the left, face A from its
+            // end.
+            const glm::dvec2 left_point = rail[a ? c + 1 : c];
+            const glm::dvec2 right_point = rail[a ? c : c + 1];
+            const std::vector<double>& left_z = a ? far_z : near_z;
+            const std::vector<double>& right_z = a ? near_z : far_z;
             std::vector<glm::dvec3> points;
-            for (const double z : near_z) {
-                points.emplace_back(rail[near], z);
+            for (const double z : left_z) {
+                points.emplace_back(left_point, z);
             }
-            for (const double z : far_z) {
-                points.emplace_back(rail[far], z);
+            for (const double z : right_z) {
+                points.emplace_back(right_point, z);
             }
-            add_face(mesh, points, zip(near_z, far_z), frame.u, frame.v, frame.origin);
+            add_face(mesh, points, zip(left_z, right_z), frame.u, frame.v, frame.origin);
         };
         for (std::size_t c = 0; c + 1 < m; ++c) {
             if (!is_hole(c)) {
-                add_column(c, heights(c), c + 1, heights(c + 1));
+                add_column(c, heights(c), heights(c + 1));
                 continue;
             }
             const Hole& hole = holes[c / 2];
             if (hole.sill_m > 0.0) {
-                add_column(c, {0.0, hole.sill_m}, c + 1, {0.0, hole.sill_m});
+                add_column(c, {0.0, hole.sill_m}, {0.0, hole.sill_m});
             }
             if (hole.top_m < h) {
-                add_column(c, {hole.top_m, h}, c + 1, {hole.top_m, h});
+                add_column(c, {hole.top_m, h}, {hole.top_m, h});
             }
         }
     }
@@ -498,7 +494,10 @@ std::vector<BuiltWall> wall_meshes(std::span<const Wall> walls) {
         }
         try {
             WallMesh mesh = build(walls[i], plan, holes);
-            detail::require_finite_positions(whole(mesh), "wall_meshes");
+            for (const Mesh* part :
+                 {&mesh.face_a, &mesh.face_b, &mesh.reveals, &mesh.ends, &mesh.top, &mesh.bottom}) {
+                detail::require_finite_positions(*part, "wall_meshes");
+            }
             result.mesh = std::move(mesh);
         } catch (const std::exception& error) {
             result.problem = error.what();
