@@ -804,6 +804,20 @@ TEST_CASE("load_library reads a minimal folder of its own", "[doc][library]") {
     CHECK(load_library(folder.path()) == expected);
 }
 
+TEST_CASE("load_library reads a folder named outside the Windows code page", "[doc][library]") {
+    // Issue M2-53: path::string() throws on Windows for such a name; load_library names its files
+    // with cs::path_text instead.
+    const TempFolder scratch("library_unicode_folder");
+    const std::filesystem::path folder = scratch.path() / u8"Ångström Ω 項目";
+    write_finish(folder, "frame-oak", finish_json());
+    write_style(folder, "test-box", style_json("frame-oak"));
+
+    Library expected;
+    expected.frame_styles["test-box"] = style_value("frame-oak");
+    expected.finishes["frame-oak"] = finish_value;
+    CHECK(load_library(folder) == expected);
+}
+
 TEST_CASE("load_library names the file and the JSON path of an invalid definition",
           "[doc][library]") {
     // Acceptance criterion 1.

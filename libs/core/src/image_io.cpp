@@ -3,6 +3,7 @@
 #include <cs/core/image_io.hpp>
 
 #include <cs/core/colour.hpp>
+#include <cs/core/path_text.hpp>
 
 #include <tinyexr.h>
 
@@ -20,9 +21,11 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cs {
@@ -44,11 +47,13 @@ std::string take_error(const char* error, std::string_view fallback) {
 void write_bytes(const std::filesystem::path& path, const void* data, std::size_t size) {
     std::ofstream file(path, std::ios::binary);
     if (!file) {
-        throw std::runtime_error("cannot open " + path.string() + " for writing");
+        throw std::runtime_error("cannot open " + path_text(path) + " for writing");
     }
     file.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    // Closing flushes what the stream still holds: an error there (a full disk) shows only now.
+    file.close();
     if (!file) {
-        throw std::runtime_error("failed while writing " + path.string());
+        throw std::runtime_error("failed while writing " + path_text(path));
     }
 }
 
@@ -76,6 +81,63 @@ constexpr std::string_view not_single_part_scanline =
     throw std::runtime_error("not a readable EXR image: " + std::string(reason));
 }
 
+// The null-terminated string at the start of `bytes`, and the bytes after its terminator; nullopt
+// if no terminator is there.
+std::optional<std::pair<std::string_view, std::span<const unsigned char>>>
+take_string(std::span<const unsigned char> bytes) {
+    const auto end = std::ranges::find(bytes, 0);
+    if (end == bytes.end()) {
+        return std::nullopt;
+    }
+    const auto length = static_cast<std::size_t>(end - bytes.begin());
+    return std::pair{std::string_view(reinterpret_cast<const char*>(bytes.data()), length),
+                     bytes.subspan(length + 1)};
+}
+
+// How many channels the "channels" attributes of a single-part header list, counted as tinyexr's
+// ReadChannelInfo reads them, adding up every such attribute as it does, and stopping once there
+// are more than max_exr_channels. tinyexr builds one ChannelInfo for each 18 bytes of the list
+// before read_exr can check the count it reports: a 100 MB file of channels would allocate
+// gigabytes first. `header` is the file after its version; nothing outside it is read. Where the
+// header cannot be walked, the count so far is returned, and tinyexr then refuses the file.
+//
+// An attribute is its name and type, null-terminated, an int32 size and that many bytes of value;
+// the header ends with an empty name. A channel in the list is its name, null-terminated, and 16
+// bytes (pixel type, pLinear, 3 reserved bytes, x and y sampling); the list ends with a null byte.
+int count_exr_channels(std::span<const unsigned char> header) {
+    int count = 0;
+    while (!header.empty() && header.front() != 0) {
+        const auto name = take_string(header);
+        const auto type = name ? take_string(name->second) : std::nullopt;
+        if (!type || type->second.size() < 4) {
+            return count;
+        }
+        const std::span<const unsigned char> rest = type->second;
+        const std::uint32_t size = std::uint32_t{rest[0]} | std::uint32_t{rest[1]} << 8 |
+                                   std::uint32_t{rest[2]} << 16 | std::uint32_t{rest[3]} << 24;
+        if (rest.size() - 4 < size) {
+            return count;
+        }
+        std::span<const unsigned char> value = rest.subspan(4, size);
+        header = rest.subspan(4 + std::size_t{size});
+        if (name->first != "channels") {
+            continue;
+        }
+        while (!value.empty() && value.front() != 0) {
+            const auto channel = take_string(value);
+            // tinyexr refuses a channel without 16 bytes and at least one more after them.
+            if (!channel || channel->second.size() <= 16) {
+                return count;
+            }
+            value = channel->second.subspan(16);
+            if (++count > max_exr_channels) {
+                return count;
+            }
+        }
+    }
+    return count;
+}
+
 } // namespace
 
 void write_exr(const Image& image, const std::filesystem::path& path, ExrChannels channels) {
@@ -85,7 +147,7 @@ void write_exr(const Image& image, const std::filesystem::path& path, ExrChannel
     // Never write what read_exr would refuse; this also keeps tinyexr's int sizes from overflowing.
     if (image.width() > max_image_side || image.height() > max_image_side ||
         std::int64_t{image.width()} * image.height() > max_image_pixels) {
-        throw std::runtime_error("cannot write " + path.string() +
+        throw std::runtime_error("cannot write " + path_text(path) +
                                  " as EXR: " + std::to_string(image.width()) + " x " +
                                  std::to_string(image.height()) + " is larger than read_exr reads");
     }
@@ -111,7 +173,7 @@ void write_exr(const Image& image, const std::filesystem::path& path, ExrChannel
     // tinyexr allocates the file with malloc.
     const std::unique_ptr<unsigned char, decltype(&std::free)> owned(memory, &std::free);
     if (size <= 0) {
-        throw std::runtime_error("cannot encode " + path.string() +
+        throw std::runtime_error("cannot encode " + path_text(path) +
                                  " as EXR: " + take_error(error, "unknown error"));
     }
     write_bytes(path, memory, static_cast<std::size_t>(size));
@@ -121,28 +183,28 @@ Image read_exr(const std::filesystem::path& path) {
     std::error_code ec;
     const std::uintmax_t size = std::filesystem::file_size(path, ec);
     if (ec) {
-        throw std::runtime_error("cannot read " + path.string() + ": " + ec.message());
+        throw std::runtime_error("cannot read " + path_text(path) + ": " + ec.message());
     }
     if (size > max_exr_file_bytes) {
-        throw std::runtime_error("cannot read " + path.string() + ": " + std::to_string(size) +
+        throw std::runtime_error("cannot read " + path_text(path) + ": " + std::to_string(size) +
                                  " bytes is more than the limit of " +
                                  std::to_string(max_exr_file_bytes));
     }
 
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        throw std::runtime_error("cannot open " + path.string() + " for reading");
+        throw std::runtime_error("cannot open " + path_text(path) + " for reading");
     }
     std::vector<std::byte> bytes(static_cast<std::size_t>(size));
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (file.gcount() != static_cast<std::streamsize>(bytes.size())) {
-        throw std::runtime_error("failed while reading " + path.string());
+        throw std::runtime_error("failed while reading " + path_text(path));
     }
 
     try {
         return read_exr_from_memory(bytes);
     } catch (const std::runtime_error& e) {
-        throw std::runtime_error(path.string() + ": " + e.what());
+        throw std::runtime_error(path_text(path) + ": " + e.what());
     }
 }
 
@@ -155,6 +217,13 @@ Image read_exr_from_memory(std::span<const std::byte> bytes) {
     }
     if (version.multipart != 0 || version.non_image != 0 || version.tiled != 0) {
         refuse(not_single_part_scanline);
+    }
+    // The header begins after the 4-byte magic number and the 4-byte version, which tinyexr has
+    // just read.
+    const std::size_t header_start = std::min<std::size_t>(bytes.size(), 8);
+    if (count_exr_channels(std::span(memory, bytes.size()).subspan(header_start)) >
+        max_exr_channels) {
+        refuse("its header lists more than " + std::to_string(max_exr_channels) + " channels");
     }
 
     ExrHeader header;
@@ -274,7 +343,7 @@ void write_srgb8_png(const Image& image, const std::filesystem::path& path, Disp
         out->insert(out->end(), begin, begin + size);
     };
     if (stbi_write_png_to_func(append, &file, width, height, 3, pixels.data(), width * 3) == 0) {
-        throw std::runtime_error("cannot encode " + path.string() + " as PNG");
+        throw std::runtime_error("cannot encode " + path_text(path) + " as PNG");
     }
     write_bytes(path, file.data(), file.size());
 }
@@ -283,7 +352,7 @@ void write_srgb8_png(const Image& image, const std::filesystem::path& path, Disp
 
 void write_png(const Image& image, const std::filesystem::path& path, double ev100) {
     if (!std::isfinite(ev100)) {
-        throw std::invalid_argument("cannot write " + path.string() +
+        throw std::invalid_argument("cannot write " + path_text(path) +
                                     ": the exposure must be finite, got EV100 " +
                                     std::to_string(ev100));
     }
