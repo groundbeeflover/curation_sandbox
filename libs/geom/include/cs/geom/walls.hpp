@@ -31,7 +31,7 @@ struct Wall {
     glm::dvec2 end_m{0.0};         //
     double height_m = 0.0;         // > 0
     double thickness_m = 0.0;      // > 0: centred on the centre line
-    std::vector<Opening> openings; // in any order; they must not overlap or touch
+    std::vector<Opening> openings; // in any order; no two may share a stretch of the length
 };
 
 // A wall's surfaces, one mesh for each kind, so that each can have its own material. Together
@@ -58,7 +58,8 @@ struct BuiltWall {
 // where an end of each is exactly equal (bit for bit) to an end of the others. Around such a
 // point each wall's face meets the facing face of its neighbour, so that the walls fill the
 // corner with no gap and no overlap, whatever their angles and thicknesses: two walls are
-// mitred, three or more meet like the walls of a T or a star. An end that meets no other wall is
+// mitred, three or more meet like the walls of a T or a star. Neighbours share their joint's
+// corners bit for bit. An end that meets no other wall is
 // square. A wall that ends against the middle of another is not joined: the two overlap.
 //
 // The result has one entry for each wall, in order. A wall that cannot be built has a problem
@@ -71,7 +72,8 @@ struct BuiltWall {
 // - an opening's width or height is not positive, its offset or sill not finite or its sill
 //   negative; it reaches beyond the wall's ends or into a joint (it must lie where both faces
 //   are, and leave some wall between it and each end); its top is above the wall's top; or it
-//   overlaps or touches another opening.
+//   overlaps or touches another opening along the wall's length, even if one is above the other
+//   (a window over a door is not supported).
 // A wall with a problem of the last two kinds still shapes its neighbours' joints.
 //
 // Each face's UVs are wall_face_frame()'s (u, v), from the face's left end and the height above
@@ -80,8 +82,8 @@ struct BuiltWall {
 // surfaces' UVs are in metres from the world's origin.
 std::vector<BuiltWall> wall_meshes(std::span<const Wall> walls);
 
-// One wall on its own, with square ends. Throws std::invalid_argument, with the problem
-// wall_meshes() would give, if it cannot be built.
+// One wall on its own, with square ends. Throws std::invalid_argument, its message
+// "geom::wall_mesh: " and the problem wall_meshes() would give, if it cannot be built.
 WallMesh wall_mesh(const Wall& wall);
 
 } // namespace cs::geom
