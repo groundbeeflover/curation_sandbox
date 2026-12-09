@@ -37,8 +37,9 @@ struct FaceFrame {
 };
 
 // The given face of the wall whose centre line runs from start_m to end_m in plan, thickness_m
-// thick. The face lies thickness_m / 2 from the centre line and is as long as it: walls are not
-// joined at corners yet (M2-01). Throws std::invalid_argument if the ends are equal, the
+// thick. The face lies thickness_m / 2 from the centre line, and its origin and length_m are the
+// centre line's: a face joined to another wall (walls.hpp) reaches past them, to u < 0 or
+// u > length_m. Throws std::invalid_argument if the ends are equal, the
 // thickness is negative, or a value, the length or the face's left end is not finite.
 FaceFrame wall_face_frame(glm::dvec2 start_m, glm::dvec2 end_m, double thickness_m, WallFace face);
 
