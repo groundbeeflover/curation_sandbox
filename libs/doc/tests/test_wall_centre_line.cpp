@@ -188,12 +188,13 @@ TEST_CASE("wall centre line: a number too large for a double is refused, as the 
     // JSON has no infinity; a number beyond a double's range is the nearest it comes. The JSON
     // parser refuses it before the schema reads it, so the error gives no path, for the project's
     // centre line too.
-    Edited edited = with_centre_line("A", 1.5);
-    const std::string written = "\"centreLine_m\": 1.5,\n        \"label\"";
-    // The wall's key, not the settings' (which has no "label" after it).
-    const std::size_t at = edited.text.find(written);
+    // A placeholder no other number in the file has, replaced by the literal.
+    Edited edited = with_centre_line("A", 1.2345678);
+    const std::string placeholder = "1.2345678";
+    const std::size_t at = edited.text.find(placeholder);
     REQUIRE(at != std::string::npos);
-    edited.text.replace(at, written.size(), "\"centreLine_m\": 1e400,\n        \"label\"");
+    REQUIRE(edited.text.find(placeholder, at + 1) == std::string::npos);
+    edited.text.replace(at, placeholder.size(), "1e400");
     CHECK_THROWS_AS(parse_project_json(edited.text), ProjectError);
 
     std::string settings = skeleton_text();
