@@ -762,6 +762,47 @@ TEST_CASE("add_work: hangs on face A of wall A at the middle of the face, its ce
     check_near(centre, {width_m / 2.0, 0.04, centre_line_m}, exact_m);
 }
 
+// A centre line for each wall (#174, M2-42): add_work hangs on the wall's own when it has one.
+TEST_CASE("add_work: hangs at its wall's centre line when the wall has one", "[editor][commands]") {
+    const double wall_line_m = GENERATE(1.4, 1.58);
+    CAPTURE(wall_line_m);
+    doc::History history;
+    doc::IdGenerator ids = fixed_ids();
+    const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+    doc::Wall wall = *entity_of(history.document(), room.walls[0]).wall;
+    REQUIRE_FALSE(wall.centre_line_m.has_value());
+    wall.centre_line_m = wall_line_m;
+    commit_set(history, room.walls[0], wall);
+    REQUIRE(history.document().settings().centre_line_m == 1.5);
+
+    const WorkIds made = commit_add_work(history, ids, 0.73, 0.92, "Test chart");
+    const doc::OnWall& at = on_wall_of(entity_of(history.document(), made.exhibit));
+    CHECK(at.wall == room.walls[0]);
+    CHECK(at.centre_height_m == wall_line_m);
+    check_near(work_face_centre(history.document(), made.exhibit), {3.0, 0.04, wall_line_m},
+               exact_m);
+}
+
+TEST_CASE("add_work: hangs at the project's centre line when its wall has none, whatever other "
+          "walls have",
+          "[editor][commands]") {
+    doc::DocumentData data;
+    data.settings.centre_line_m = 1.45;
+    doc::History history{doc::Document(data)};
+    doc::IdGenerator ids = fixed_ids();
+    const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+    // Wall B has a centre line of its own; the work goes on wall A, which has none.
+    doc::Wall wall_b = *entity_of(history.document(), room.walls[1]).wall;
+    wall_b.centre_line_m = 1.6;
+    commit_set(history, room.walls[1], wall_b);
+    REQUIRE_FALSE(entity_of(history.document(), room.walls[0]).wall->centre_line_m.has_value());
+
+    const WorkIds made = commit_add_work(history, ids, 0.73, 0.92, "Test chart");
+    const doc::OnWall& at = on_wall_of(entity_of(history.document(), made.exhibit));
+    CHECK(at.wall == room.walls[0]);
+    CHECK(at.centre_height_m == 1.45);
+}
+
 TEST_CASE("add_work: the work and its entity are one transaction, Add <title>, with ids "
           "taken for the work, then the entity",
           "[editor][commands]") {
@@ -821,6 +862,48 @@ TEST_CASE("add_work: throws std::invalid_argument with no wall labelled A, or si
                         std::invalid_argument);
         CHECK(history.undo_count() == 1);
         CHECK(doc::to_project_json(history.document()) == before);
+    }
+}
+
+// From the review of #174: a work is never hung with its centre off its wall. The centre line it
+// takes, the wall's or the project's, must be finite, greater than 0 and below the wall's top.
+TEST_CASE("add_work: throws std::invalid_argument when the centre line is not below the top of "
+          "wall A, and commits nothing",
+          "[editor][commands]") {
+    doc::IdGenerator ids = fixed_ids();
+
+    SECTION("the wall's own centre line: at or above the top, or not a height") {
+        const double bad = GENERATE(3.5, 3.5000001, 5.0, 0.0, -1.5, not_a_number, inf);
+        CAPTURE(bad);
+        doc::History history;
+        const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+        doc::Wall a = *entity_of(history.document(), room.walls[0]).wall;
+        a.centre_line_m = bad;
+        commit_set(history, room.walls[0], a);
+        const std::string before = doc::to_project_json(history.document());
+        CHECK_THROWS_AS(add_work(history.document(), ids, chart_image, 0.73, 0.92),
+                        std::invalid_argument);
+        CHECK_THROWS_AS(add_work_in_row(history.document(), ids, chart_image, 0.73, 0.92),
+                        std::invalid_argument);
+        CHECK(history.undo_count() == 2);
+        CHECK(doc::to_project_json(history.document()) == before);
+    }
+    SECTION("the project's centre line on a wall lower than it") {
+        doc::History history;
+        commit_new_room(history, ids, 6.0, 4.0, 1.2);
+        REQUIRE(history.document().settings().centre_line_m == 1.5);
+        CHECK_THROWS_WITH(add_work(history.document(), ids, chart_image, 0.73, 0.92),
+                          Catch::Matchers::ContainsSubstring("1.50 m") &&
+                              Catch::Matchers::ContainsSubstring("1.20 m"));
+    }
+    SECTION("just below the top is taken") {
+        doc::History history;
+        const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+        doc::Wall a = *entity_of(history.document(), room.walls[0]).wall;
+        a.centre_line_m = 3.4999;
+        commit_set(history, room.walls[0], a);
+        const WorkIds made = commit_add_work(history, ids, 0.73, 0.92, "Test chart");
+        CHECK(on_wall_of(entity_of(history.document(), made.exhibit)).centre_height_m == 3.4999);
     }
 }
 
@@ -1433,7 +1516,11 @@ TEST_CASE("add_spot_for: throws std::invalid_argument unless the entity is an ex
     SECTION("a ceiling no more than 1.6 m above the floor") {
         const double ceiling_m = GENERATE(1.6, 1.2);
         CAPTURE(ceiling_m);
-        commit_new_room(history, ids, 6.0, 4.0, ceiling_m);
+        const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, ceiling_m);
+        // A centre line on these low walls, which the project's 1.5 m is not on all of (#174).
+        doc::Wall a = *entity_of(history.document(), room.walls[0]).wall;
+        a.centre_line_m = 1.0;
+        commit_set(history, room.walls[0], a);
         const WorkIds work = commit_add_work(history, ids, 0.3, 0.2);
         CHECK_THROWS_AS(add_spot_for(history.document(), ids, work.exhibit), std::invalid_argument);
     }
@@ -1740,9 +1827,9 @@ TEST_CASE("hung_width_m: an unframed work, or one whose frame cannot be built, t
     CHECK(hung_width_m(flat_work(0.5, 0.008), framing_of_style("box")) == 0.5);
 }
 
-// hung_width_m repeats world::compile's recipe for a frame (world/src/compile.cpp, add_frame),
-// which is private to world. Should a frame's style or numbers change there (M2-08), this test
-// fails rather than the row's gaps going wrong unnoticed.
+// hung_width_m asks world::default_box_frame, the frame world::compile builds (#174). Should
+// compile build a frame some other way (M2-08), this test fails rather than the row's gaps going
+// wrong unnoticed.
 TEST_CASE("hung_width_m: the width of the frame world::compile builds round the work",
           "[editor][commands]") {
     doc::History history;
@@ -1949,6 +2036,23 @@ TEST_CASE("add_work_in_row: the others keep their heights and stand-offs; the ne
     const doc::OnWall& second_at = on_wall_of(entity_of(history.document(), second.exhibit));
     CHECK(second_at.centre_height_m == centre_line_m);
     CHECK(second_at.stand_off_m == default_stand_off_m);
+    check_centred_row(row_on(history.document(), room.walls[0]), 6.0);
+}
+
+TEST_CASE("add_work_in_row: the new work is on its wall's centre line when the wall has one",
+          "[editor][commands]") {
+    doc::History history;
+    doc::IdGenerator ids = fixed_ids();
+    const RoomIds room = commit_new_room(history, ids, 6.0, 4.0, 3.5);
+    const WorkIds first = commit_add_work_in_row(history, ids, 0.73, 0.92, "First");
+    doc::Wall wall = *entity_of(history.document(), room.walls[0]).wall;
+    wall.centre_line_m = 1.42;
+    commit_set(history, room.walls[0], wall);
+
+    const WorkIds second = commit_add_work_in_row(history, ids, 0.5, 0.4, "Second");
+    // The work hung before keeps its height, the project's; the new one takes the wall's.
+    CHECK(on_wall_of(entity_of(history.document(), first.exhibit)).centre_height_m == 1.5);
+    CHECK(on_wall_of(entity_of(history.document(), second.exhibit)).centre_height_m == 1.42);
     check_centred_row(row_on(history.document(), room.walls[0]), 6.0);
 }
 

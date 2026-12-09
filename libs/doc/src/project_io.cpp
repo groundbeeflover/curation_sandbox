@@ -331,10 +331,14 @@ void describe(auto& v, Is<Wall> auto& s) {
     v("end_m", s.end_m);
     v("height_m", s.height_m, positive);
     v("thickness_m", s.thickness_m, positive);
+    v("centreLine_m", s.centre_line_m, positive);
     v("finishA", s.finish_a, LibraryIdText{});
     v("finishB", s.finish_b, LibraryIdText{});
     v("label", s.label);
     v.check(has_direction(s.start_m, s.end_m), "end_m", "must differ from start_m");
+    // A work's centre is never off its wall.
+    v.check(!s.centre_line_m || *s.centre_line_m < s.height_m, "centreLine_m",
+            "must be less than height_m");
 }
 
 void describe(auto& v, Is<Opening> auto& s) {

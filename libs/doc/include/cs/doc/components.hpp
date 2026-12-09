@@ -70,10 +70,14 @@ struct AssetRef {
 enum class WallFace { a, b };
 
 struct Wall {
-    Vec2 start_m;                      // the ends of the wall's centre line, in plan
-    Vec2 end_m;                        //
-    double height_m = 0.0;             // > 0
-    double thickness_m = 0.0;          // > 0
+    Vec2 start_m;             // the ends of the wall's centre line, in plan
+    Vec2 end_m;               //
+    double height_m = 0.0;    // > 0
+    double thickness_m = 0.0; // > 0
+    // > 0: the height of the centres of works hung on this wall (ADR 0006, Hanging); absent: the
+    // project's (ProjectSettings::centre_line_m). ADR 0006 puts it within 1.40 to 1.60 m; the
+    // control that sets it is to keep it there, but files and commands need not.
+    std::optional<double> centre_line_m = std::nullopt;
     std::optional<LibraryId> finish_a; // the finish of face A; absent: the default wall finish
     std::optional<LibraryId> finish_b; // the finish of face B; absent: the default wall finish
     std::string label;                 // the name curators use, "A", "B", ...; editable

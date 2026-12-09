@@ -30,6 +30,12 @@
 
 namespace cs::world {
 
+geom::BoxFrame default_box_frame(const geom::FlatWork& work, std::optional<double> member_width_m) {
+    return {work.width_m, work.height_m, member_width_m.value_or(default_frame.member_width_m),
+            std::max(default_frame.depth_m, work.depth_m + default_frame.front_lip_m),
+            default_frame.rebate_m};
+}
+
 namespace {
 
 Id to_id(const doc::Uuid& id) {
@@ -357,10 +363,7 @@ class Compiler {
 
     void add_frame(const doc::Uuid& id, const doc::Framing& framing, const geom::FlatWork& work,
                    const glm::dmat4& transform, Exhibit& exhibit) {
-        const geom::BoxFrame frame{
-            work.width_m, work.height_m, framing.width_m.value_or(default_frame.member_width_m),
-            std::max(default_frame.depth_m, work.depth_m + default_frame.front_lip_m),
-            default_frame.rebate_m};
+        const geom::BoxFrame frame = default_box_frame(work, framing.width_m);
         geom::Mesh mesh;
         glm::dvec2 sight_m;
         try {
