@@ -389,7 +389,7 @@ WallMesh build(const Wall& wall, const Plan& plan, const std::vector<Hole>& hole
     // The ends: from one face's corner to the centre line's end and on to the other face's, so
     // that a joint's neighbours share the same two quads, facing the other way.
     const auto add_end = [&](glm::dvec2 from, glm::dvec2 through, glm::dvec2 to) {
-        for (const auto [p, q] : {std::pair{from, through}, {through, to}}) {
+        for (const auto& [p, q] : {std::pair{from, through}, {through, to}}) {
             detail::add_planar_quad(result.ends, {{{p, 0.0}, {q, 0.0}, {q, h}, {p, h}}},
                                     glm::dvec3(glm::normalize(q - p), 0.0), up, world_origin);
         }
