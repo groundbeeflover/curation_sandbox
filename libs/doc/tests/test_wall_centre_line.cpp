@@ -63,7 +63,8 @@ std::size_t wall_index(const Json& project, std::string_view label) {
     const Json& entities = project.at("entities");
     for (std::size_t i = 0; i < entities.size(); ++i) {
         const Json& entity = entities[i];
-        if (entity.contains("wall") && entity["wall"].at("label") == label) {
+        // As a std::string: MSVC finds json == std::string_view ambiguous.
+        if (entity.contains("wall") && entity["wall"].at("label").get<std::string>() == label) {
             return i;
         }
     }
