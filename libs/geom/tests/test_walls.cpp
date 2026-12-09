@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <glm/geometric.hpp>
 
@@ -1017,4 +1018,72 @@ TEST_CASE("walls: a wall ending against the middle of another is not joined", "[
     CHECK_THAT(area(m[0].face_b), WithinAbs(18.0, measure_tolerance));
     CHECK_THAT(area(m[1].face_a), WithinAbs(9.0, measure_tolerance));
     CHECK_THAT(area(m[1].ends), WithinAbs(0.6, measure_tolerance));
+}
+
+TEST_CASE("walls: two walls nearly in line with different thicknesses are joined square, not "
+          "with a far spike",
+          "[geom][walls][accuracy]") {
+    // The second wall turns by 1e-8 rad: far above parallel_sine, but its 0.2 m thickness against
+    // the first's 0.1 m would put a mitre corner ~5e6 m away. The mitre limit joins them with a
+    // step instead, so each wall stays within a metre of its own centre line.
+    const Wall w1 = wall_from({0.0, 0.0}, {4.0, 0.0}, height_m, 0.1);
+    const Wall w2 = wall_from({4.0, 0.0}, {8.0, 4e-8}, height_m, 0.2);
+    const std::vector<WallMesh> m = build_all({w1, w2});
+    REQUIRE(m.size() == 2);
+    for (const WallMesh& wall : m) {
+        const Mesh all = whole(wall);
+        CHECK(is_closed(all));
+        for (const dvec3& p : all.positions) {
+            CHECK(std::abs(p.y) < 1.0);
+            CHECK(p.x > -1.0);
+            CHECK(p.x < 9.0);
+        }
+    }
+    // Square ends, so each wall's volume is its length times its thickness times the height:
+    // sums of ~100 metre-sized products, rounding ~1e-14; 1e-9 as the criterion's.
+    CHECK_THAT(volume(whole(m[0])), WithinAbs(4.0 * 0.1 * height_m, measure_tolerance));
+    CHECK_THAT(volume(whole(m[1])), WithinAbs(4.0 * 0.2 * height_m, measure_tolerance));
+}
+
+TEST_CASE("walls: two walls meeting at too sharp an angle are both rejected", "[geom][walls]") {
+    // 1 degree between them: a mitre would reach (t/2)/sin(0.5 deg) = 5.7 m from the joint.
+    const double angle = pi / 180.0;
+    const Wall w1 = wall_from({0.0, 0.0}, {6.0, 0.0});
+    const Wall w2 = wall_from({0.0, 0.0}, {6.0 * std::cos(angle), 6.0 * std::sin(angle)});
+    const std::vector<BuiltWall> built = wall_meshes(std::vector{w1, w2});
+    REQUIRE(built.size() == 2);
+    for (const BuiltWall& b : built) {
+        CHECK_FALSE(b.mesh.has_value());
+        CHECK_THAT(b.problem, Catch::Matchers::ContainsSubstring("sharp"));
+    }
+}
+
+TEST_CASE("walls: a wall with more than max_openings_per_wall openings is rejected",
+          "[geom][walls]") {
+    std::vector<Opening> many;
+    Wall long_wall = wall_from({0.0, 0.0}, {10000.0, 0.0});
+    for (std::size_t i = 0; i <= max_openings_per_wall; ++i) {
+        many.push_back(Opening{.offset_m = 1.0 + 5.0 * static_cast<double>(i),
+                               .width_m = 1.0,
+                               .sill_m = 0.0,
+                               .height_m = 2.0});
+    }
+    long_wall.openings = many;
+    CHECK_THROWS_AS(wall_mesh(long_wall), std::invalid_argument);
+    long_wall.openings.pop_back();
+    CHECK_NOTHROW(wall_mesh(long_wall));
+}
+
+TEST_CASE("walls: an opening whose top rounds to just below the wall's top reaches it",
+          "[geom][walls]") {
+    // A top 1e-12 m below the wall's would leave a sliver of wall above the opening; it is taken
+    // as reaching the top, so the top is cut, there is no head, and the mesh stays closed.
+    Wall w = straight_wall(
+        {Opening{.offset_m = 1.5, .width_m = 1.0, .sill_m = 0.0, .height_m = height_m - 1e-12}});
+    const WallMesh m = wall_mesh(w);
+    CHECK(is_closed(whole(m)));
+    // Top 0.4 m^2 less the opening's 0.1 m^2; reveals are only the two full-height jambs:
+    // sums of a few metre-sized products, rounding ~1e-15.
+    CHECK_THAT(area(m.top), WithinAbs(0.3, measure_tolerance));
+    CHECK_THAT(area(m.reveals), WithinAbs(2.0 * height_m * thickness_m, measure_tolerance));
 }

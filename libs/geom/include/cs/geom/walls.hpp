@@ -10,6 +10,7 @@
 
 #include <glm/vec2.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +25,10 @@ struct Opening {
     double sill_m = 0.0;   // >= 0: from z = 0 to the bottom; 0 for doors and passages
     double height_m = 0.0; // > 0: from the bottom to the top, which is at most the wall's height
 };
+
+// The most openings one wall may have: far more than any wall needs, few enough that a hostile
+// project cannot make a wall's mesh huge.
+inline constexpr std::size_t max_openings_per_wall = 1000;
 
 // A straight wall standing on z = 0, as doc::Wall.
 struct Wall {
@@ -67,11 +72,15 @@ struct BuiltWall {
 // - an end, the height or the thickness is not finite, the ends are equal, the height or the
 //   thickness is not positive; such a wall is also left out of its joints, as if it were not
 //   there;
-// - it runs from a joint in the same direction as another wall, so the two overlap;
+// - it runs from a joint in the same direction as another wall, so the two overlap, or at so
+//   sharp an angle (below about 2.3 degrees) that their mitre would be a long spike; two walls
+//   nearly in line are joined square instead;
 // - a face would have no length, because the wall is too short for the angles of its joints;
+// - it has more than max_openings_per_wall openings;
 // - an opening's width or height is not positive, its offset or sill not finite or its sill
 //   negative; it reaches beyond the wall's ends or into a joint (it must lie where both faces
-//   are, and leave some wall between it and each end); its top is above the wall's top; or it
+//   are, and leave some wall between it and each end); its top is above the wall's top (a top
+//   or sill within 1e-9 m of the top or the floor is taken as reaching it); or it
 //   overlaps or touches another opening along the wall's length, even if one is above the other
 //   (a window over a door is not supported).
 // A wall with a problem of the last two kinds still shapes its neighbours' joints.
