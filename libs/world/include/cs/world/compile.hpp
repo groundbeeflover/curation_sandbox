@@ -30,6 +30,11 @@
 
 #include <cs/world/world.hpp>
 
+#include <cs/geom/box_frame.hpp>
+#include <cs/geom/painting.hpp>
+
+#include <optional>
+
 namespace cs::doc {
 class Document;
 } // namespace cs::doc
@@ -50,6 +55,13 @@ struct DefaultFrame {
     double albedo = 0.1;
 };
 inline constexpr DefaultFrame default_frame{};
+
+// The box frame compile builds round `work`, the work as compile hangs it, for a framing whose
+// member width is `member_width_m` (absent: default_frame's): default_frame's depth, or the work's
+// depth and front_lip_m when that is deeper, and its rebate. It is not checked; geom::box_frame
+// refuses one it cannot build. editor::hung_width_m asks it too, so that a row of works is spaced
+// by the frames compile draws.
+geom::BoxFrame default_box_frame(const geom::FlatWork& work, std::optional<double> member_width_m);
 
 // The least distance from a wall's face to the face of a work hung on it. A sheet of paper hung
 // flat on the wall (no stand-off, no depth) is shown this far out, about a thick paper's

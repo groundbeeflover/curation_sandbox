@@ -331,6 +331,7 @@ void describe(auto& v, Is<Wall> auto& s) {
     v("end_m", s.end_m);
     v("height_m", s.height_m, positive);
     v("thickness_m", s.thickness_m, positive);
+    v("centreLine_m", s.centre_line_m, positive);
     v("finishA", s.finish_a, LibraryIdText{});
     v("finishB", s.finish_b, LibraryIdText{});
     v("label", s.label);

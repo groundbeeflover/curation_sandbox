@@ -8,6 +8,7 @@
 
 #include <cs/doc/work.hpp>
 #include <cs/geom/box_frame.hpp>
+#include <cs/geom/painting.hpp>
 #include <cs/geom/wall_face.hpp>
 #include <cs/world/compile.hpp>
 
@@ -104,17 +105,18 @@ AddedWork add_work(const doc::Document& document, doc::IdGenerator& ids, const d
     if (!wall_id) {
         detail::refuse("add_work", "no wall is labelled " + std::string(default_wall_label));
     }
-    const geom::FaceFrame face =
-        detail::face_frame(*document.find_entity(*wall_id)->wall, doc::WallFace::a);
+    const doc::Wall& wall = *document.find_entity(*wall_id)->wall;
+    const geom::FaceFrame face = detail::face_frame(wall, doc::WallFace::a);
 
     doc::Entity exhibit;
     exhibit.name = title.empty() ? "Work" : title;
     exhibit.framing.emplace().style = default_frame_style;
-    exhibit.placement = doc::OnWall{.wall = *wall_id,
-                                    .face = doc::WallFace::a,
-                                    .distance_m = face.length_m / 2.0,
-                                    .centre_height_m = document.settings().centre_line_m,
-                                    .stand_off_m = default_stand_off_m};
+    exhibit.placement = doc::OnWall{
+        .wall = *wall_id,
+        .face = doc::WallFace::a,
+        .distance_m = face.length_m / 2.0,
+        .centre_height_m = wall.centre_line_m.value_or(document.settings().centre_line_m),
+        .stand_off_m = default_stand_off_m};
     doc::Transaction transaction(document, title.empty() ? "Add work" : "Add " + title);
 
     doc::Work work;
@@ -136,16 +138,13 @@ double hung_width_m(const doc::Work& work, const std::optional<doc::Framing>& fr
     if (!framing) {
         return work.form.width_m;
     }
-    // As world::compile builds the frame (compile.cpp, add_frame). Compile takes the work's depth
-    // as at least min_face_offset_m - stand_off_m, which is at most 0.001 m since a stand-off is
-    // never negative; the frame's own 0.04 m minimum depth covers that, so the depth is the same.
-    const world::DefaultFrame& frame = world::default_frame;
-    const geom::BoxFrame box{
-        work.form.width_m, work.form.height_m, framing->width_m.value_or(frame.member_width_m),
-        std::max(frame.depth_m, work.form.depth_m.value_or(0.0) + frame.front_lip_m),
-        frame.rebate_m};
+    // The frame world::compile builds. Compile takes the work's depth as at least
+    // min_face_offset_m - stand_off_m, which needs the placement; a frame's width does not depend
+    // on its depth.
+    const geom::FlatWork flat{work.form.width_m, work.form.height_m,
+                              work.form.depth_m.value_or(0.0)};
     try {
-        return geom::outer_size(box).x;
+        return geom::outer_size(world::default_box_frame(flat, framing->width_m)).x;
     } catch (const std::logic_error&) {
         // A frame geom cannot build: compile shows the work unframed.
         return work.form.width_m;
