@@ -30,6 +30,10 @@ struct Opening {
 // project cannot make a wall's mesh huge.
 inline constexpr std::size_t max_openings_per_wall = 1000;
 
+// The narrowest and lowest an opening may be: a millimetre, far below any door or window, and far
+// above the rounding of metre-sized values, so that no face of the wall is a sliver.
+inline constexpr double min_opening_m = 1e-3;
+
 // A straight wall standing on z = 0, as doc::Wall.
 struct Wall {
     glm::dvec2 start_m{0.0};       // the ends of the centre line, in plan; they must differ
@@ -74,15 +78,16 @@ struct BuiltWall {
 //   there;
 // - it runs from a joint in the same direction as another wall, so the two overlap, or at so
 //   sharp an angle (below about 2.3 degrees) that their mitre would be a long spike; two walls
-//   nearly in line are joined square instead;
+//   nearly in line, whose mitre would be such a spike only because their thicknesses differ, both
+//   end on one line through the joint instead, square to the mean of their directions;
 // - a face would have no length, because the wall is too short for the angles of its joints;
 // - it has more than max_openings_per_wall openings;
-// - an opening's width or height is not positive, its offset or sill not finite or its sill
-//   negative; it reaches beyond the wall's ends or into a joint (it must lie where both faces
-//   are, and leave some wall between it and each end); its top is above the wall's top (a top
-//   or sill within 1e-9 m of the top or the floor is taken as reaching it); or it
-//   overlaps or touches another opening along the wall's length, even if one is above the other
-//   (a window over a door is not supported).
+// - an opening's width or height is less than min_opening_m, its offset or sill not finite or
+//   its sill negative; it reaches beyond the wall's ends or into a joint (it must lie where both
+//   faces are, and leave some wall between it and each end); its top is above the wall's top (a
+//   top or sill within 1e-9 m of the top or the floor, either side, is taken as reaching it); or
+//   it overlaps or touches another opening along the wall's length, even if one is above the
+//   other (a window over a door is not supported).
 // A wall with a problem of the last two kinds still shapes its neighbours' joints.
 //
 // Each face's UVs are wall_face_frame()'s (u, v), from the face's left end and the height above

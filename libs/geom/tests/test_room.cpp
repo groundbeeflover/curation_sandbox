@@ -6,6 +6,7 @@
 
 #include "mesh_checks.hpp"
 
+#include <cs/core/random.hpp>
 #include <cs/geom/room.hpp>
 #include <cs/geom/wall_face.hpp>
 
@@ -757,4 +758,119 @@ TEST_CASE("room_walls: rejects outlines and heights it cannot build", "[geom][ro
     CHECK_THROWS_AS(room_walls(l_outline, 0.0, not_a_number), std::invalid_argument);
     CHECK_THROWS_AS(room_walls(l_outline, -infinity, 3.0), std::invalid_argument);
     CHECK_THROWS_AS(room_walls(l_outline, 0.0, infinity), std::invalid_argument);
+}
+
+namespace {
+
+// Twice the outline's signed area, from its first point.
+double outline_twice_area(const std::vector<dvec2>& outline) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const dvec2 p = outline[i] - outline[0];
+        const dvec2 q = outline[(i + 1) % outline.size()] - outline[0];
+        sum += p.x * q.y - p.y * q.x;
+    }
+    return sum;
+}
+
+// A room a curator might draw: a staircase of 1 to 6 steps (an L at one), turned by a random
+// angle and sometimes moved up to a kilometre from the origin, with up to three points along each
+// side, computed in doubles so that rounding puts them a little off the side. With
+// `nudge_ulps`, some sides also get a point moved up to that many ulps off it on purpose.
+std::vector<dvec2> random_room(cs::Rng& rng, int nudge_ulps) {
+    const auto u = [&] { return rng.next_double(); };
+    const double far = u() < 0.5 ? 0.0 : 1000.0 * u();
+    const double angle = 2.0 * std::numbers::pi * u();
+    const dvec2 x_axis{std::cos(angle), std::sin(angle)};
+    const dvec2 y_axis{-x_axis.y, x_axis.x};
+    const auto place = [&](dvec2 p) { return dvec2(far, 0.7 * far) + x_axis * p.x + y_axis * p.y; };
+
+    std::vector<dvec2> corners{{0.0, 0.0}};
+    dvec2 step{0.0, 0.0};
+    const int steps = 1 + static_cast<int>(u() * 6.0);
+    for (int i = 0; i < steps; ++i) {
+        step.x += 1.0 + 5.0 * u();
+        corners.push_back(step);
+        step.y += 1.0 + 5.0 * u();
+        corners.push_back(step);
+    }
+    corners.emplace_back(0.0, step.y);
+
+    std::vector<dvec2> outline;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const dvec2 a = place(corners[i]);
+        const dvec2 b = place(corners[(i + 1) % corners.size()]);
+        outline.push_back(a);
+        std::vector<double> along;
+        for (int k = static_cast<int>(u() * 4.0); k > 0; --k) {
+            along.push_back(0.05 + 0.9 * u());
+        }
+        std::ranges::sort(along);
+        for (const double t : along) {
+            dvec2 p = a + (b - a) * t;
+            if (nudge_ulps > 0 && u() < 0.5) {
+                const int ulps = static_cast<int>(u() * (2 * nudge_ulps + 1)) - nudge_ulps;
+                for (int j = 0; j < std::abs(ulps); ++j) {
+                    p.x = std::nextafter(p.x, ulps > 0 ? infinity : -infinity);
+                }
+            }
+            outline.push_back(p);
+        }
+    }
+    return outline;
+}
+
+} // namespace
+
+TEST_CASE("rooms of any outline: points in line with a side, to rounding, divide cleanly",
+          "[geom][room][accuracy]") {
+    // Random rooms (seeded: cs::hash_seed and cs::Rng), turned, far from the origin, with points
+    // along their sides that rounding or a few ulps put a hair off them. Before such points were
+    // set aside, about one room in 2000 was refused as not simple or too degenerate. Each must
+    // divide into n - 2 triangles facing up, none degenerate, with UVs in metres, whose areas sum
+    // to the outline's; with its ceiling and walls it must be closed. The area tolerance is
+    // relative: rooms up to ~40 m across a kilometre out sum ~50 products of ~1e3 m values,
+    // rounding ~1e-12 of the area, and 1e-9 is the criterion's.
+    for (std::uint32_t id = 0; id < 4000; ++id) {
+        cs::Rng rng(cs::hash_seed(56, id, 0, 0, 0));
+        const std::vector<dvec2> outline = random_room(rng, id % 2 == 0 ? 0 : 3);
+        INFO("room " << id << " of " << outline.size() << " points");
+        std::vector<std::uint32_t> triangles;
+        REQUIRE_NOTHROW(triangles = triangulate_outline(outline));
+        REQUIRE(triangles.size() == 3 * (outline.size() - 2));
+
+        const Mesh floor = room_floor(outline, 0.0);
+        std::size_t degenerate = 0;
+        std::size_t facing_down = 0;
+        for (std::size_t t = 0; t < triangle_count(floor); ++t) {
+            const dvec3 wn = winding_normal(triangle(floor, t));
+            degenerate += wn == dvec3(0.0) ? 1 : 0;
+            facing_down += wn.z > 0.0 ? 0 : 1;
+        }
+        CHECK(degenerate == 0);
+        CHECK(facing_down == 0);
+        check_uvs_in_metres(floor);
+        const double expected = std::abs(outline_twice_area(outline)) / 2.0;
+        CHECK_THAT(area(floor), WithinAbs(expected, 1e-9 * expected));
+
+        Mesh room = floor;
+        append(room, room_ceiling(outline, 3.0));
+        append(room, room_walls(outline, 0.0, 3.0));
+        CHECK(is_closed(room));
+    }
+}
+
+TEST_CASE("rooms of any outline: two sides on one line, far apart, do not meet", "[geom][room]") {
+    // Found by the random rooms: four sides along one turned side of a room, where rounding gave
+    // the turns between sides 1 and 3 opposite signs, so the outline was refused as crossing
+    // itself. The sides are far apart along the line.
+    const std::vector<dvec2> outline{{0.0, 0.0},
+                                     {0.26656606638541003, -0.22958865128255185},
+                                     {1.0186270502118984, -0.87732551179242702},
+                                     {1.0305350003635159, -0.88758161922545986},
+                                     {1.3574552663374928, -1.1691522780856103},
+                                     {2.4389405210784001, 0.086516364940282475}};
+    std::vector<std::uint32_t> triangles;
+    REQUIRE_NOTHROW(triangles = triangulate_outline(outline));
+    CHECK(triangles.size() == 3 * (outline.size() - 2));
 }

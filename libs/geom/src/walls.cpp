@@ -41,8 +41,9 @@ constexpr double parallel_sine = 1e-9;
 // thicknesses, where the face lines cross far away.
 constexpr double mitre_limit = 50.0;
 
-// An opening's top or sill this close to the wall's top or the floor is taken as reaching it, so
-// that rounding in sill + height leaves no sliver of wall.
+// An opening's top or sill this close to the wall's top or the floor, either side, is taken as
+// reaching it, so that rounding in sill + height neither refuses an opening to the top nor leaves
+// a sliver of wall.
 constexpr double snap_m = 1e-9;
 
 // A sentence for the curator, built from pieces streamed in.
@@ -137,11 +138,18 @@ void join(glm::dvec2 point, std::vector<Arm>& arms, std::vector<Plan>& plans,
                 results[wall].problem = problem;
             }
         };
-        // In line: the faces meet across the joint, stepped if the thicknesses differ.
+        // Nearly in line: both walls end on one line through the joint, square to the mean of
+        // their directions, so that they meet with no gap or overlap, stepped if their
+        // thicknesses differ.
         const auto step = [&] {
-            const glm::dvec2 corner = point + on_p;
+            const glm::dvec2 across = left_of(glm::normalize(p.out - q.out));
+            // Where the face line offset + s out crosses that line; out is nearly square to it.
+            const auto on_end_line = [&](glm::dvec2 offset, glm::dvec2 out) {
+                return point + (offset + out * (cross(across, offset) / cross(out, across)));
+            };
+            const glm::dvec2 corner = on_end_line(on_p, p.out);
             set_left(p, corner);
-            set_right(q, p.half_thickness == q.half_thickness ? corner : point + on_q);
+            set_right(q, p.half_thickness == q.half_thickness ? corner : on_end_line(on_q, q.out));
         };
         const bool same_way = glm::dot(p.out, q.out) > 0.0;
         if (std::abs(sine) <= parallel_sine) {
@@ -232,11 +240,13 @@ std::string check_openings(const Wall& wall, const Plan& plan, std::vector<Hole>
         }
         // Named by where it is, which is how a curator knows it.
         const std::string opening = sentence("the opening at ", o.offset_m, " m along the wall");
-        if (!(std::isfinite(o.width_m) && o.width_m > 0.0)) {
-            return sentence(opening, " must have a positive width, not ", o.width_m);
+        if (!(std::isfinite(o.width_m) && o.width_m >= min_opening_m)) {
+            return sentence(opening, " must be at least ", min_opening_m, " m wide, not ",
+                            o.width_m);
         }
-        if (!(std::isfinite(o.height_m) && o.height_m > 0.0)) {
-            return sentence(opening, " must have a positive height, not ", o.height_m);
+        if (!(std::isfinite(o.height_m) && o.height_m >= min_opening_m)) {
+            return sentence(opening, " must be at least ", min_opening_m, " m high, not ",
+                            o.height_m);
         }
         if (!(std::isfinite(o.sill_m) && o.sill_m >= 0.0)) {
             return sentence(opening, " must have a sill of at least 0, not ", o.sill_m);
@@ -246,13 +256,15 @@ std::string check_openings(const Wall& wall, const Plan& plan, std::vector<Hole>
                             lowest, " and ", highest,
                             " m, where both faces are, clear of the wall's ends and joints");
         }
-        if (!(o.sill_m + o.height_m <= wall.height_m)) {
-            return sentence(opening, " reaches ", o.sill_m + o.height_m,
-                            " m, above the wall's top at ", wall.height_m, " m");
-        }
+        // A top within snap_m of the wall's, above or below, reaches it: sill + height may round
+        // either way.
         const double top_m = o.sill_m + o.height_m;
+        if (!(top_m <= wall.height_m + snap_m)) {
+            return sentence(opening, " reaches ", top_m, " m, above the wall's top at ",
+                            wall.height_m, " m");
+        }
         holes.push_back({o.offset_m, o.offset_m + o.width_m, o.sill_m <= snap_m ? 0.0 : o.sill_m,
-                         wall.height_m - top_m <= snap_m ? wall.height_m : top_m});
+                         std::abs(top_m - wall.height_m) <= snap_m ? wall.height_m : top_m});
     }
     std::ranges::sort(holes, {}, &Hole::from_m);
     for (std::size_t k = 1; k < holes.size(); ++k) {

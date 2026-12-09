@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <numeric>
 #include <stdexcept>
@@ -38,6 +39,12 @@ bool within(glm::dvec2 a, glm::dvec2 b, glm::dvec2 p) {
 
 // Whether the segments ab and cd cross or touch.
 bool segments_meet(glm::dvec2 a, glm::dvec2 b, glm::dvec2 c, glm::dvec2 d) {
+    // Apart in x or y: settled without turns, whose signs are rounding noise for segments nearly
+    // on one line, as neighbouring sides through points in line with each other are.
+    if (std::max(a.x, b.x) < std::min(c.x, d.x) || std::max(c.x, d.x) < std::min(a.x, b.x) ||
+        std::max(a.y, b.y) < std::min(c.y, d.y) || std::max(c.y, d.y) < std::min(a.y, b.y)) {
+        return false;
+    }
     const double c_side = turn(a, b, c);
     const double d_side = turn(a, b, d);
     const double a_side = turn(c, d, a);
@@ -48,6 +55,20 @@ bool segments_meet(glm::dvec2 a, glm::dvec2 b, glm::dvec2 c, glm::dvec2 d) {
     }
     return (c_side == 0.0 && within(a, b, c)) || (d_side == 0.0 && within(a, b, d)) ||
            (a_side == 0.0 && within(c, d, a)) || (b_side == 0.0 && within(c, d, b));
+}
+
+// A point within this distance of the line between its neighbours, and between them, is in line
+// with them: far below anything a curator draws, and far above the rounding of a point computed
+// along a side (about 1e-13 m a kilometre from the origin).
+constexpr double in_line_m = 1e-9;
+
+bool in_line(glm::dvec2 before, glm::dvec2 p, glm::dvec2 after) {
+    const glm::dvec2 side = after - before;
+    const double length_squared = glm::dot(side, side);
+    const double along = glm::dot(p - before, side);
+    // turn() is the distance from the line times the side's length.
+    return along > 0.0 && along < length_squared &&
+           std::abs(turn(before, p, after)) <= in_line_m * std::sqrt(length_squared);
 }
 
 [[noreturn]] void reject_outline(const char* function, const std::string& why) {
@@ -167,15 +188,49 @@ std::vector<std::uint32_t> triangulate_outline(std::span<const glm::dvec2> outli
     const double twice_area = check_outline(outline_m, function);
     require_simple(outline_m, function);
 
-    // Ear clipping: cut off a corner whose triangle turns anticlockwise and holds no other point
-    // of the outline, not even on its edges, until three corners are left. A simple outline with
-    // an area always has such a corner.
-    std::vector<std::uint32_t> ring(outline_m.size());
+    const std::size_t n = outline_m.size();
+    std::vector<std::uint32_t> ring(n); // the outline anticlockwise, as indices
     std::iota(ring.begin(), ring.end(), 0u);
     if (twice_area < 0.0) {
         std::ranges::reverse(ring);
     }
     const auto at = [&](std::uint32_t index) { return outline_m[index]; };
+
+    // Set aside the points in line with their neighbours: whether such a point turns left or right
+    // is rounding, which would make it a sliver ear or block every ear near it. They go back in
+    // below, on the sides they lie on.
+    const std::vector<std::uint32_t> order = ring;
+    for (bool removed = true; removed && ring.size() > 3;) {
+        removed = false;
+        for (std::size_t i = 0; i < ring.size() && ring.size() > 3;) {
+            const std::size_t m = ring.size();
+            if (in_line(at(ring[(i + m - 1) % m]), at(ring[i]), at(ring[(i + 1) % m]))) {
+                ring.erase(ring.begin() + static_cast<std::ptrdiff_t>(i));
+                removed = true;
+            } else {
+                ++i;
+            }
+        }
+    }
+    // For each point kept, the next one kept, and the points set aside between them.
+    std::vector<std::uint32_t> next_kept(n, static_cast<std::uint32_t>(n));
+    std::vector<std::vector<std::uint32_t>> between(n);
+    {
+        std::size_t k =
+            static_cast<std::size_t>(std::ranges::find(order, ring.front()) - order.begin());
+        for (std::size_t kept = 0; kept < ring.size(); ++kept) {
+            const std::uint32_t from = ring[kept];
+            const std::uint32_t to = ring[(kept + 1) % ring.size()];
+            next_kept[from] = to;
+            for (k = (k + 1) % n; order[k] != to; k = (k + 1) % n) {
+                between[from].push_back(order[k]);
+            }
+        }
+    }
+
+    // Ear clipping: cut off a corner whose triangle turns anticlockwise and holds no other point
+    // of the outline, not even on its edges, until three corners are left. A simple outline with
+    // an area always has such a corner.
     const auto is_ear = [&](std::size_t i) {
         const std::size_t m = ring.size();
         const glm::dvec2 a = at(ring[(i + m - 1) % m]);
@@ -195,15 +250,13 @@ std::vector<std::uint32_t> triangulate_outline(std::span<const glm::dvec2> outli
         }
         return true;
     };
-
-    std::vector<std::uint32_t> triangles;
-    triangles.reserve(3 * (outline_m.size() - 2));
+    std::vector<std::array<std::uint32_t, 3>> ears;
     std::size_t i = 0;
     std::size_t misses = 0;
     while (ring.size() > 3) {
         const std::size_t m = ring.size();
         if (is_ear(i)) {
-            triangles.insert(triangles.end(), {ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m]});
+            ears.push_back({ring[(i + m - 1) % m], ring[i], ring[(i + 1) % m]});
             ring.erase(ring.begin() + static_cast<std::ptrdiff_t>(i));
             // The corner before may have become an ear.
             i = (i + m - 2) % (m - 1);
@@ -217,7 +270,32 @@ std::vector<std::uint32_t> triangulate_outline(std::span<const glm::dvec2> outli
     if (!(turn(at(ring[0]), at(ring[1]), at(ring[2])) > 0.0)) {
         reject_outline(function, "is too nearly degenerate to divide into triangles");
     }
-    triangles.insert(triangles.end(), ring.begin(), ring.end());
+    ears.push_back({ring[0], ring[1], ring[2]});
+
+    // Put the points set aside back: a triangle with a side of the outline that has such points
+    // on it becomes a fan from its third corner, across them.
+    std::vector<std::uint32_t> triangles;
+    triangles.reserve(3 * (n - 2));
+    while (!ears.empty()) {
+        const std::array<std::uint32_t, 3> t = ears.back();
+        ears.pop_back();
+        std::size_t e = 0; // the triangle's side from t[e] to t[e + 1] with points to put back
+        while (e < 3 && !(next_kept[t[e]] == t[(e + 1) % 3] && !between[t[e]].empty())) {
+            ++e;
+        }
+        if (e == 3) {
+            triangles.insert(triangles.end(), t.begin(), t.end());
+            continue;
+        }
+        const std::uint32_t apex = t[(e + 2) % 3];
+        std::uint32_t previous = t[e];
+        for (const std::uint32_t point : between[t[e]]) {
+            ears.push_back({previous, point, apex});
+            previous = point;
+        }
+        ears.push_back({previous, t[(e + 1) % 3], apex});
+        between[t[e]].clear();
+    }
     return triangles;
 }
 

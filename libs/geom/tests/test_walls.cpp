@@ -1087,3 +1087,66 @@ TEST_CASE("walls: an opening whose top rounds to just below the wall's top reach
     CHECK_THAT(area(m.top), WithinAbs(0.3, measure_tolerance));
     CHECK_THAT(area(m.reveals), WithinAbs(2.0 * height_m * thickness_m, measure_tolerance));
 }
+
+TEST_CASE("walls: an opening whose top rounds to just above the wall's top reaches it",
+          "[geom][walls]") {
+    // Sill 10 cm and height 220 cm on a 230 cm wall: 0.1 + 2.2 is 2.3000000000000003 in doubles,
+    // one ulp above 2.3. It reaches the top, as the curator meant: built, the top cut, closed.
+    const Wall w =
+        wall_from({0.0, 0.0}, {length_m, 0.0}, 2.3, thickness_m,
+                  {Opening{.offset_m = 1.5, .width_m = 1.0, .sill_m = 0.1, .height_m = 2.2}});
+    REQUIRE(0.1 + 2.2 > 2.3);
+    const WallMesh m = wall_mesh(w);
+    check_wall(m, w);
+    // Top 4 x 0.1 less the opening's 1 x 0.1; reveals two jambs 2.2 x 0.1 and a sill 1 x 0.1:
+    // sums of a few metre-sized products, rounding ~1e-15; 1e-9 as the criterion's.
+    CHECK_THAT(area(m.top), WithinAbs(0.3, measure_tolerance));
+    CHECK_THAT(area(m.reveals), WithinAbs(2.0 * 2.2 * 0.1 + 0.1, measure_tolerance));
+}
+
+TEST_CASE("walls: an opening narrower or lower than min_opening_m is rejected", "[geom][walls]") {
+    // A millimetre is the least: a sliver of opening would make sliver faces.
+    const auto with = [](double width, double sill, double height) {
+        return straight_wall(
+            {Opening{.offset_m = 1.5, .width_m = width, .sill_m = sill, .height_m = height}});
+    };
+    CHECK_THROWS_AS(wall_mesh(with(0.5e-3, 0.0, 2.1)), std::invalid_argument);
+    CHECK_THROWS_AS(wall_mesh(with(1.0, 0.9, 0.5e-3)), std::invalid_argument);
+    // A 1e-10 m opening just under the top, whose top snaps to the wall's.
+    CHECK_THROWS_AS(wall_mesh(with(1.0, height_m - 1e-10, 1e-10)), std::invalid_argument);
+    CHECK_NOTHROW(wall_mesh(with(min_opening_m, 0.9, min_opening_m)));
+}
+
+TEST_CASE("walls: two walls nearly in line join on one line through the joint, with no gap",
+          "[geom][walls][accuracy]") {
+    // 0.1 and 0.5 m thick, 179.9 degrees apart: their mitre corner would be 0.2 / sin(0.1 deg),
+    // ~115 m away, past the mitre limit, so both end on one line through the joint, square to the
+    // mean of their directions. Each end is cut through its centre line's end, so each wall's
+    // plan is its length times its thickness, and together they fill the joint once.
+    const double turn_rad = 0.1 * pi / 180.0;
+    const dvec2 joint{4.0, 0.0};
+    const dvec2 far_end = joint + 4.0 * dvec2(std::cos(turn_rad), std::sin(turn_rad));
+    const Wall w1 = wall_from({0.0, 0.0}, joint, height_m, 0.1);
+    const Wall w2 = wall_from(joint, far_end, height_m, 0.5);
+    const std::vector<WallMesh> m = build_all({w1, w2});
+    REQUIRE(m.size() == 2);
+    // Sums of ~100 metre-sized products, rounding ~1e-14; 1e-9 as the criterion's.
+    CHECK_THAT(volume(whole(m[0])), WithinAbs(4.0 * 0.1 * height_m, measure_tolerance));
+    CHECK_THAT(volume(whole(m[1])), WithinAbs(4.0 * 0.5 * height_m, measure_tolerance));
+
+    // Every point of both walls' ends at the joint lies on one line through it: the cross
+    // product of their offsets from the joint with that line's direction is zero, to rounding of
+    // metre-sized values (1e-12).
+    const dvec2 mean = glm::normalize(dvec2(-1.0, 0.0) - (far_end - joint) / 4.0);
+    const dvec2 across{-mean.y, mean.x};
+    std::size_t off_line = 0;
+    for (const WallMesh& wall : m) {
+        for (const dvec3& p : wall.ends.positions) {
+            const dvec2 offset = dvec2(p) - joint;
+            if (glm::length(offset) < 1.0) {
+                off_line += std::abs(offset.x * across.y - offset.y * across.x) > 1e-12 ? 1 : 0;
+            }
+        }
+    }
+    CHECK(off_line == 0);
+}
