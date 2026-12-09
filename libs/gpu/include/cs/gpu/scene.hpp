@@ -65,6 +65,7 @@ struct MeshRange {
     std::uint32_t vertex_count = 0;
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0; // three per triangle
+    bool operator==(const MeshRange&) const = default;
 };
 static_assert(sizeof(MeshRange) == 16);
 

@@ -8,19 +8,7 @@
 // their device addresses, each instance one indexed draw whose vertexOffset is its mesh's first
 // vertex and whose firstInstance its index.
 
-struct Vertex {
-    float px, py, pz; // position_m
-    float nx, ny, nz; // normal
-    float u, v;
-};
-
-struct InstanceData {
-    float4 transform[4]; // columns: the mesh's coordinates to the world
-    uint mesh;
-    uint material;
-    uint first_index;
-    uint vertex_offset;
-};
+import scene;
 
 // cs::gpu's push constants for this pass: 80 bytes.
 struct ShadowPush {
@@ -36,8 +24,7 @@ float4 shadow_vertex(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanI
                      uniform ShadowPush push) : SV_Position {
     const InstanceData object = push.instances[instance];
     const Vertex v = push.vertices[vertex];
-    const float3 position_m = (object.transform[0] * v.px + object.transform[1] * v.py +
-                               object.transform[2] * v.pz + object.transform[3]).xyz;
+    const float3 position_m = world_position(object, v);
     return push.light_projection[0] * position_m.x + push.light_projection[1] * position_m.y +
            push.light_projection[2] * position_m.z + push.light_projection[3];
 }

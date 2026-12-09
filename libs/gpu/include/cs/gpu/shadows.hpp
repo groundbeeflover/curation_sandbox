@@ -50,6 +50,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
@@ -125,13 +126,13 @@ class ShadowAtlas {
     // The depth format of the atlas.
     static constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 
-    // For the lights of a LightTable, their shadow fields assigned for this layout (above), which
-    // must be shadow_layout(lights.size(), the device's maxImageDimension2D). Every map starts out
-    // of date. Throws std::invalid_argument for another layout, std::runtime_error when the device
-    // cannot render to and sample D32_SFLOAT (Vulkan requires sampling it, and rendering to it or
-    // to X8_D24; the drivers of ADR 0002's minimum specification do both), or on a Vulkan failure.
-    ShadowAtlas(const Device& device, const ShadowLayout& layout,
-                std::span<const LightData> lights);
+    // For the lights of a LightTable: lays the atlas out for them on this device
+    // (shadow_layout, with its maxImageDimension2D) and sets their shadow fields for it
+    // (assign_shadow_maps), so that the caller uploads them as they are afterwards. Every map
+    // starts out of date. Throws as shadow_layout does, std::runtime_error when the device cannot
+    // render to and sample D32_SFLOAT (Vulkan requires sampling it, and rendering to it or to
+    // X8_D24; the drivers of ADR 0002's minimum specification do both), or on a Vulkan failure.
+    ShadowAtlas(const Device& device, std::span<LightData> lights);
     ~ShadowAtlas();
 
     ShadowAtlas(const ShadowAtlas&) = delete;
@@ -142,9 +143,10 @@ class ShadowAtlas {
     [[nodiscard]] const ShadowLayout& layout() const { return layout_; }
     [[nodiscard]] std::size_t light_count() const { return lights_.size(); }
 
-    // The lights again, as many as before, shadow fields assigned as for the constructor: a light
-    // whose LightData differs from the last one given (byte for byte) has its map marked out of
-    // date. Throws std::invalid_argument for another number of lights.
+    // The lights again, as many as before, with the shadow fields the constructor gave them: a
+    // light whose position, axes or shadow fields differ from the last ones given has its map
+    // marked out of date. Its intensity and colour do not change its shadows. Throws
+    // std::invalid_argument for another number of lights.
     void set_lights(std::span<const LightData> lights);
 
     // The scene whose surfaces cast the shadows. A light's map is marked out of date when the
@@ -159,7 +161,8 @@ class ShadowAtlas {
 
     // Records the rendering of every out-of-date map into a command buffer that is recording,
     // outside any rendering, and marks them up to date; returns how many it rendered. Maps that
-    // are up to date are left as they are, and with none out of date it records nothing at all.
+    // are up to date are left as they are, and with none out of date it records nothing at all
+    // (but for the first time, which moves the atlas into the layout below).
     // Before it, rendering waits for fragment shader reads of the atlas by earlier commands on the
     // queue; after it, the atlas is in VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, its writes visible
     // to fragment shader reads of later commands. The command buffer must be submitted, before any
@@ -190,10 +193,12 @@ class ShadowAtlas {
         glm::mat4 transform{1.0f};
         MeshRange range;
         MeshShape shape;
-        bool operator==(const Caster&) const;
+        bool operator==(const Caster&) const = default;
     };
     std::vector<std::vector<Caster>> casters_;
     bool initialised_ = false; // whether the atlas has left VK_IMAGE_LAYOUT_UNDEFINED
+    // The atlas's side in texels: one with no lights, so that the lighting pass has an image.
+    [[nodiscard]] std::uint32_t side() const { return std::max(layout_.atlas_texels, 1u); }
     std::uint64_t maps_rendered_ = 0;
 
     VkImage image_ = VK_NULL_HANDLE;

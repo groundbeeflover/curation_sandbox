@@ -93,6 +93,25 @@ VkImageMemoryBarrier2 image_barrier(VkImage image, std::uint32_t first_level,
                                     std::uint32_t level_count, Access from, Access to,
                                     VkImageLayout old_layout, VkImageLayout new_layout);
 
+// Whether the device can use a format with optimal tiling for all of these features.
+bool supports(VkPhysicalDevice physical_device, VkFormat format, VkFormatFeatureFlags features);
+
+// Whether the device can make a 2D image this large in this format and use (maxExtent and
+// maxResourceSize, which can be smaller than maxImageDimension2D allows).
+bool image_fits(VkPhysicalDevice physical_device, VkFormat format, VkImageUsageFlags usage,
+                std::uint32_t width, std::uint32_t height, VkDeviceSize texel_bytes);
+
+// A device-local 2D image of one level and one layer, with optimal tiling, and a view of it with
+// this aspect. Throws as check() does, naming `who`; on a throw, what it made is left in the
+// handles for the caller's destroy_image.
+void create_image(const Device& device, VkFormat format, VkImageUsageFlags usage,
+                  std::uint32_t width, std::uint32_t height, VkImageAspectFlags aspect,
+                  VkImage& image, VmaAllocation& allocation, VkImageView& view, const char* who);
+
+// Destroys what create_image made; null handles are skipped.
+void destroy_image(const Device& device, VkImage image, VmaAllocation allocation,
+                   VkImageView view) noexcept;
+
 // Records one vkCmdPipelineBarrier2 with these barriers.
 void record_barriers(VkCommandBuffer commands, std::span<const VkMemoryBarrier2> memory,
                      std::span<const VkImageMemoryBarrier2> images);

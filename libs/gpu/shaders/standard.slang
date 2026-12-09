@@ -14,24 +14,11 @@
 
 import lighting;
 import luminaire;
+import scene;
 
 // ---- The scene, as cs/gpu/scene.hpp lays it out -------------------------------------------------
-// Written with scalars and float4s only, so that every offset is the C++ one under any layout
-// rule: Vertex's two float3s would not be, under std430.
-
-struct Vertex {
-    float px, py, pz; // position_m
-    float nx, ny, nz; // normal
-    float u, v;
-};
-
-struct InstanceData {
-    float4 transform[4]; // columns: the mesh's coordinates to the world
-    uint mesh;
-    uint material;
-    uint first_index;
-    uint vertex_offset;
-};
+// Vertex and InstanceData are scene.slang's; MaterialData is written, like them, with scalars and
+// float4s only.
 
 static const uint material_painting = 1; // MaterialKind::painting
 static const uint no_texture = 0xFFFFFFFFu;
@@ -82,8 +69,7 @@ Varyings vertex_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanI
                      uniform ForwardPush push) {
     const InstanceData object = push.instances[instance];
     const Vertex v = push.vertices[vertex];
-    const float3 position_m = (object.transform[0] * v.px + object.transform[1] * v.py +
-                               object.transform[2] * v.pz + object.transform[3]).xyz;
+    const float3 position_m = world_position(object, v);
     // The transforms are rotations and translations, so the upper 3x3 turns normals too.
     const float3 normal = object.transform[0].xyz * v.nx + object.transform[1].xyz * v.ny +
                           object.transform[2].xyz * v.nz;

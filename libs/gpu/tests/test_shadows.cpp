@@ -550,10 +550,18 @@ TEST_CASE("shadows: every map starts out of date; the first record renders each 
     const Scene scene(*gpu, w, no_loader());
     const Scene rebuilt(*gpu, two_spots_world(), no_loader()); // the same world, built again
     const ShadowLayout layout = cs::gpu::shadow_layout(w.lights.size(), max_image_dimension(*gpu));
-    const LightTable table = shadowed_table(w.lights, layout);
-
-    ShadowAtlas atlas(*gpu, layout, table.lights);
+    // The atlas lays itself out and assigns the shadow fields, as shadowed_table does.
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
     CHECK(atlas.layout() == layout);
+    {
+        const LightTable expected = shadowed_table(w.lights, layout);
+        for (std::size_t k = 0; k < table.lights.size(); ++k) {
+            CHECK(table.lights[k].shadow_scale == expected.lights[k].shadow_scale);
+            CHECK(table.lights[k].shadow_centre == expected.lights[k].shadow_centre);
+            CHECK(table.lights[k].shadow_extent == expected.lights[k].shadow_extent);
+        }
+    }
     CHECK(atlas.light_count() == 2);
     CHECK(atlas.view() != VK_NULL_HANDLE);
     // One 32-bit depth texel per atlas texel, at least.
@@ -595,7 +603,8 @@ TEST_CASE("shadows: moving one light re-renders its map alone", "[gpu][shadows]"
     const world::World w = two_spots_world();
     const Scene scene(*gpu, w, no_loader());
     const ShadowLayout layout = cs::gpu::shadow_layout(w.lights.size(), max_image_dimension(*gpu));
-    ShadowAtlas atlas(*gpu, layout, shadowed_table(w.lights, layout).lights);
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
     atlas.set_scene(scene);
     REQUIRE(record_atlas(*gpu, atlas) == 2);
 
@@ -610,7 +619,8 @@ TEST_CASE("shadows: moving one light re-renders its map alone", "[gpu][shadows]"
     CHECK_FALSE(atlas.out_of_date(1));
     CHECK(record_atlas(*gpu, atlas) == 0);
 
-    // Dimmed to half: its LightData (peak_cd) differs, so it is out of date too.
+    // Dimmed to half: its LightData (peak_cd) differs, but not its place, axes or tile, so its
+    // shadows are the same and its map stays up to date.
     std::vector<world::Light> dimmed = moved;
     const auto half =
         std::make_shared<const light::GenericSpot>(400.0, 15.0 * degrees, 25.0 * degrees);
@@ -618,9 +628,9 @@ TEST_CASE("shadows: moving one light re-renders its map alone", "[gpu][shadows]"
                            moved[1].luminaire.position_m() - dvec3(0.0, 0.0, 3.0), half);
     atlas.set_lights(shadowed_table(dimmed, layout).lights);
     CHECK_FALSE(atlas.out_of_date(0));
-    CHECK(atlas.out_of_date(1));
-    CHECK(record_atlas(*gpu, atlas) == 1);
-    CHECK(atlas.maps_rendered() == 4);
+    CHECK_FALSE(atlas.out_of_date(1));
+    CHECK(record_atlas(*gpu, atlas) == 0);
+    CHECK(atlas.maps_rendered() == 3);
 }
 
 TEST_CASE("shadows: a change to the geometry in one light's frustum re-renders that light's map "
@@ -628,11 +638,11 @@ TEST_CASE("shadows: a change to the geometry in one light's frustum re-renders t
           "[gpu][shadows]") {
     const std::unique_ptr<Device> gpu = make_device();
     const world::World w = two_spots_world();
-    const ShadowLayout layout = cs::gpu::shadow_layout(w.lights.size(), max_image_dimension(*gpu));
     // Scenes before the atlas: it refers to the last one it was given, which must outlive it.
     const Scene scene(*gpu, w, no_loader());
     std::unique_ptr<Scene> changed;
-    ShadowAtlas atlas(*gpu, layout, shadowed_table(w.lights, layout).lights);
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
     atlas.set_scene(scene);
     REQUIRE(record_atlas(*gpu, atlas) == 2);
 
@@ -689,8 +699,8 @@ TEST_CASE("shadows: the first scene marks only the maps whose frustum holds some
     lights[1] = spot_light(light1_m, light1_m + dvec3(0.0, 0.0, 5.0), skeleton_spot());
     const world::World w = two_spots_world({}, lights);
     const Scene scene(*gpu, w, no_loader());
-    const ShadowLayout layout = cs::gpu::shadow_layout(w.lights.size(), max_image_dimension(*gpu));
-    ShadowAtlas atlas(*gpu, layout, shadowed_table(w.lights, layout).lights);
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
 
     // Before any scene, every map renders empty.
     CHECK(record_atlas(*gpu, atlas) == 2);
@@ -701,21 +711,14 @@ TEST_CASE("shadows: the first scene marks only the maps whose frustum holds some
     CHECK(atlas.maps_rendered() == 3);
 }
 
-TEST_CASE("shadows: the atlas refuses another layout and another number of lights",
-          "[gpu][shadows]") {
+TEST_CASE("shadows: the atlas refuses another number of lights", "[gpu][shadows]") {
     const std::unique_ptr<Device> gpu = make_device();
     const world::World w = two_spots_world();
     const std::uint32_t limit = max_image_dimension(*gpu);
     const ShadowLayout layout = cs::gpu::shadow_layout(2, limit);
-    const LightTable table = shadowed_table(w.lights, layout);
-
-    // The layout for 5 lights (3 x 3 tiles) is not the one for 2.
-    const ShadowLayout other = cs::gpu::shadow_layout(5, limit);
-    std::vector<LightData> assigned_other = table.lights;
-    cs::gpu::assign_shadow_maps(assigned_other, other);
-    CHECK_THROWS_AS(ShadowAtlas(*gpu, other, assigned_other), std::invalid_argument);
-
-    ShadowAtlas atlas(*gpu, layout, table.lights);
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
+    CHECK(atlas.layout() == layout);
     CHECK_THROWS_AS(atlas.set_lights(std::span(table.lights).first(1)), std::invalid_argument);
     std::vector<LightData> three = table.lights;
     three.push_back(table.lights[0]);

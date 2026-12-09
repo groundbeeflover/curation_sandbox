@@ -36,6 +36,10 @@ namespace cs::gpu {
 namespace {
 
 using detail::check;
+using detail::create_image;
+using detail::destroy_image;
+using detail::image_fits;
+using detail::supports;
 
 constexpr double pi = std::numbers::pi;
 
@@ -187,62 +191,6 @@ constexpr VkFormat white_format = VK_FORMAT_R8G8B8A8_UNORM;
 
 constexpr VkImageSubresourceRange depth_range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
 
-bool supports(VkPhysicalDevice physical_device, VkFormat format, VkFormatFeatureFlags features) {
-    VkFormatProperties properties{};
-    vkGetPhysicalDeviceFormatProperties(physical_device, format, &properties);
-    return (properties.optimalTilingFeatures & features) == features;
-}
-
-// Whether the device can make a 2D image this large in this format and use (maxExtent and
-// maxResourceSize, which can be smaller than maxImageDimension2D allows).
-bool image_fits(VkPhysicalDevice physical_device, VkFormat format, VkImageUsageFlags usage,
-                std::uint32_t width, std::uint32_t height, VkDeviceSize texel_bytes) {
-    VkImageFormatProperties properties{};
-    if (vkGetPhysicalDeviceImageFormatProperties(physical_device, format, VK_IMAGE_TYPE_2D,
-                                                 VK_IMAGE_TILING_OPTIMAL, usage, 0,
-                                                 &properties) != VK_SUCCESS)
-        return false;
-    return width <= properties.maxExtent.width && height <= properties.maxExtent.height &&
-           VkDeviceSize{width} * height <= properties.maxResourceSize / texel_bytes;
-}
-
-void create_image(VmaAllocator allocator, VkDevice device, VkFormat format, VkImageUsageFlags usage,
-                  std::uint32_t width, std::uint32_t height, VkImageAspectFlags aspect,
-                  VkImage& image, VmaAllocation& allocation, VkImageView& view) {
-    VkImageCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = format;
-    info.extent = {width, height, 1};
-    info.mipLevels = 1;
-    info.arrayLayers = 1;
-    info.samples = VK_SAMPLE_COUNT_1_BIT;
-    info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = usage;
-    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VmaAllocationCreateInfo allocation_info{};
-    allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    check(vmaCreateImage(allocator, &info, &allocation_info, &image, &allocation, nullptr),
-          "allocating an image", "StandardTier");
-
-    VkImageViewCreateInfo view_info{};
-    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    view_info.image = image;
-    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view_info.format = format;
-    view_info.subresourceRange = {aspect, 0, 1, 0, 1};
-    check(vkCreateImageView(device, &view_info, nullptr, &view), "creating an image view",
-          "StandardTier");
-}
-
-void destroy_image(VmaAllocator allocator, VkDevice device, VkImage image, VmaAllocation allocation,
-                   VkImageView view) noexcept {
-    vkDestroyImageView(device, view, nullptr);
-    if (image != VK_NULL_HANDLE)
-        vmaDestroyImage(allocator, image, allocation);
-}
-
 } // namespace
 
 // ---- Lights ------------------------------------------------------------------------------------
@@ -334,12 +282,10 @@ StandardTier::StandardTier(const Device& device, const Scene& scene,
                                     " is larger than the device can allocate as one image");
 
     LightTable table = make_light_table(lights);
-    const ShadowLayout shadow_tiles =
-        shadow_layout(table.lights.size(), properties.limits.maxImageDimension2D);
-    assign_shadow_maps(table.lights, shadow_tiles);
     try {
         create_images();
-        shadows_ = std::make_unique<ShadowAtlas>(device, shadow_tiles, table.lights);
+        // Before the upload: it sets the lights' shadow fields.
+        shadows_ = std::make_unique<ShadowAtlas>(device, table.lights);
         shadows_->set_scene(scene);
         upload_lights(table);
         create_descriptors();
@@ -369,21 +315,20 @@ void StandardTier::destroy() noexcept {
     vkDestroySampler(device, sampler_, nullptr);
     if (lights_ != VK_NULL_HANDLE)
         vmaDestroyBuffer(allocator, lights_, lights_allocation_);
-    destroy_image(allocator, device, depth_image_, depth_allocation_, depth_view_);
-    destroy_image(allocator, device, hdr_image_, hdr_allocation_, hdr_view_);
-    destroy_image(allocator, device, white_image_, white_allocation_, white_view_);
+    destroy_image(*device_, depth_image_, depth_allocation_, depth_view_);
+    destroy_image(*device_, hdr_image_, hdr_allocation_, hdr_view_);
+    destroy_image(*device_, white_image_, white_allocation_, white_view_);
 }
 
 void StandardTier::create_images() {
-    const VkDevice device = device_->device();
-    const VmaAllocator allocator = device_->allocator();
-    create_image(allocator, device, hdr_format, hdr_usage, width_, height_,
-                 VK_IMAGE_ASPECT_COLOR_BIT, hdr_image_, hdr_allocation_, hdr_view_);
-    create_image(allocator, device, depth_format_, depth_usage, width_, height_,
-                 VK_IMAGE_ASPECT_DEPTH_BIT, depth_image_, depth_allocation_, depth_view_);
-    create_image(allocator, device, white_format,
+    constexpr const char* who = "StandardTier";
+    create_image(*device_, hdr_format, hdr_usage, width_, height_, VK_IMAGE_ASPECT_COLOR_BIT,
+                 hdr_image_, hdr_allocation_, hdr_view_, who);
+    create_image(*device_, depth_format_, depth_usage, width_, height_, VK_IMAGE_ASPECT_DEPTH_BIT,
+                 depth_image_, depth_allocation_, depth_view_, who);
+    create_image(*device_, white_format,
                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1, 1,
-                 VK_IMAGE_ASPECT_COLOR_BIT, white_image_, white_allocation_, white_view_);
+                 VK_IMAGE_ASPECT_COLOR_BIT, white_image_, white_allocation_, white_view_, who);
 }
 
 // Copies the lights to a device-local buffer through a staging buffer, and clears the white

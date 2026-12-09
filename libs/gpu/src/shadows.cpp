@@ -15,7 +15,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -52,7 +51,7 @@ struct ShadowPush {
 static_assert(sizeof(ShadowPush) == 80);
 static_assert(offsetof(ShadowPush, vertices) == 64); // shadow.slang's offsets
 
-std::uint32_t max_image_dimension(const Device& device) {
+std::uint32_t device_max_image_dimension(const Device& device) {
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(device.physical_device(), &properties);
     return properties.limits.maxImageDimension2D;
@@ -68,6 +67,14 @@ glm::dvec3 fixture_point(const LightData& light, glm::dvec3 point_m) {
     const glm::dvec3 d = point_m - glm::dvec3(light.position_m);
     return {glm::dot(d, glm::dvec3(light.axis_x)), glm::dot(d, glm::dvec3(light.axis_y)),
             glm::dot(d, glm::dvec3(light.axis_z))};
+}
+
+// Whether two lights cast the same map: the same place, axes and tile. Their intensity and colour
+// do not change their shadows.
+bool casts_alike(const LightData& a, const LightData& b) {
+    return a.position_m == b.position_m && a.axis_x == b.axis_x && a.axis_y == b.axis_y &&
+           a.axis_z == b.axis_z && a.shadow_scale == b.shadow_scale &&
+           a.shadow_centre == b.shadow_centre && a.shadow_extent == b.shadow_extent;
 }
 
 // World to the light's clip space (shadow.slang), as columns: x and y over the half extent, z the
@@ -87,12 +94,6 @@ std::array<glm::vec4, 4> light_projection(const LightData& light, const ShadowLa
     for (int c = 0; c < 4; ++c)
         columns[c] = glm::vec4(m[c]);
     return columns;
-}
-
-bool supports(VkPhysicalDevice physical_device, VkFormat format, VkFormatFeatureFlags features) {
-    VkFormatProperties properties{};
-    vkGetPhysicalDeviceFormatProperties(physical_device, format, &properties);
-    return (properties.optimalTilingFeatures & features) == features;
 }
 
 } // namespace
@@ -157,61 +158,23 @@ double shadow_footprint_m(const LightData& light, const ShadowLayout& layout, gl
 
 // ---- The atlas ---------------------------------------------------------------------------------
 
-bool ShadowAtlas::Caster::operator==(const Caster& other) const {
-    return instance == other.instance && transform == other.transform &&
-           std::memcmp(&range, &other.range, sizeof range) == 0 && shape == other.shape;
-}
-
-ShadowAtlas::ShadowAtlas(const Device& device, const ShadowLayout& layout,
-                         std::span<const LightData> lights)
-    : device_(&device), layout_(layout), lights_(lights.begin(), lights.end()),
+ShadowAtlas::ShadowAtlas(const Device& device, std::span<LightData> lights)
+    : device_(&device), layout_(shadow_layout(lights.size(), device_max_image_dimension(device))),
       out_of_date_(lights.size(), true), casters_(lights.size()) {
-    if (layout != shadow_layout(lights.size(), max_image_dimension(device)))
-        throw std::invalid_argument("ShadowAtlas: the layout is not shadow_layout's for " +
-                                    std::to_string(lights.size()) + " lights on this device");
+    assign_shadow_maps(lights, layout_);
+    lights_.assign(lights.begin(), lights.end());
     const VkPhysicalDevice physical_device = device.physical_device();
-    if (!supports(physical_device, depth_format,
-                  VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
+    if (!detail::supports(physical_device, depth_format,
+                          VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                              VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
         throw std::runtime_error("ShadowAtlas: the device cannot render to and sample D32_SFLOAT");
-    // With no lights, one texel, so that the lighting pass has an image to bind.
-    const std::uint32_t side = std::max(layout.atlas_texels, 1u);
-    VkImageFormatProperties limits{};
-    if (vkGetPhysicalDeviceImageFormatProperties(physical_device, depth_format, VK_IMAGE_TYPE_2D,
-                                                 VK_IMAGE_TILING_OPTIMAL, atlas_usage, 0,
-                                                 &limits) != VK_SUCCESS ||
-        side > limits.maxExtent.width || side > limits.maxExtent.height ||
-        VkDeviceSize{side} * side > limits.maxResourceSize / atlas_texel_bytes)
-        throw std::runtime_error("ShadowAtlas: the device cannot make a " + std::to_string(side) +
+    if (!detail::image_fits(physical_device, depth_format, atlas_usage, side(), side(),
+                            atlas_texel_bytes))
+        throw std::runtime_error("ShadowAtlas: the device cannot make a " + std::to_string(side()) +
                                  "-texel depth atlas");
-
     try {
-        VkImageCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = depth_format;
-        info.extent = {side, side, 1};
-        info.mipLevels = 1;
-        info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
-        info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = atlas_usage;
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        VmaAllocationCreateInfo allocation_info{};
-        allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        check(vmaCreateImage(device.allocator(), &info, &allocation_info, &image_, &allocation_,
-                             nullptr),
-              "allocating the atlas", who);
-
-        VkImageViewCreateInfo view_info{};
-        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        view_info.image = image_;
-        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        view_info.format = depth_format;
-        view_info.subresourceRange = depth_range;
-        check(vkCreateImageView(device.device(), &view_info, nullptr, &view_),
-              "creating the atlas's view", who);
+        detail::create_image(device, depth_format, atlas_usage, side(), side(),
+                             VK_IMAGE_ASPECT_DEPTH_BIT, image_, allocation_, view_, who);
         create_pipeline();
     } catch (...) {
         destroy();
@@ -227,9 +190,7 @@ void ShadowAtlas::destroy() noexcept {
     const VkDevice device = device_->device();
     vkDestroyPipeline(device, pipeline_, nullptr);
     vkDestroyPipelineLayout(device, pipeline_layout_, nullptr);
-    vkDestroyImageView(device, view_, nullptr);
-    if (image_ != VK_NULL_HANDLE)
-        vmaDestroyImage(device_->allocator(), image_, allocation_);
+    detail::destroy_image(*device_, image_, allocation_, view_);
 }
 
 void ShadowAtlas::create_pipeline() {
@@ -367,8 +328,10 @@ void ShadowAtlas::set_lights(std::span<const LightData> lights) {
         throw std::invalid_argument("ShadowAtlas::set_lights: " + std::to_string(lights.size()) +
                                     " lights for an atlas of " + std::to_string(lights_.size()));
     for (std::size_t k = 0; k < lights.size(); ++k) {
-        if (std::memcmp(&lights[k], &lights_[k], sizeof(LightData)) == 0)
+        if (casts_alike(lights[k], lights_[k])) {
+            lights_[k] = lights[k];
             continue;
+        }
         lights_[k] = lights[k];
         casters_[k] = casters_of(k);
         out_of_date_[k] = true;
@@ -420,30 +383,15 @@ std::size_t ShadowAtlas::record(VkCommandBuffer commands) {
     rendering.layerCount = 1;
     rendering.pDepthAttachment = &depth;
 
-    if (!initialised_) {
-        // The whole atlas cleared once, so that no texel is ever undefined.
-        const std::uint32_t side = std::max(layout_.atlas_texels, 1u);
-        rendering.renderArea = {{0, 0}, {side, side}};
-        vkCmdBeginRendering(commands, &rendering);
-        vkCmdEndRendering(commands);
-        initialised_ = true;
-        // The tiles below clear and write the same texels again.
-        VkMemoryBarrier2 cleared{};
-        cleared.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        cleared.srcStageMask = depth_stages;
-        cleared.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        cleared.dstStageMask = depth_stages;
-        cleared.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-                                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        detail::record_barriers(commands, std::span(&cleared, 1), {});
-    }
-
+    // Tiles no light uses are never cleared: every lookup stays inside its own light's tile.
+    initialised_ = true;
     ShadowPush push{};
-    const SceneBuffer* indices = nullptr;
-    if (scene_ != nullptr) {
+    const bool drawable = scene_ != nullptr && scene_->indices().buffer != VK_NULL_HANDLE;
+    if (drawable) {
         push.vertices = scene_->vertices().address;
         push.instances = scene_->instances().address;
-        indices = &scene_->indices();
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+        vkCmdBindIndexBuffer(commands, scene_->indices().buffer, 0, VK_INDEX_TYPE_UINT32);
     }
     for (const std::size_t k : stale) {
         const std::uint32_t x =
@@ -454,17 +402,15 @@ std::size_t ShadowAtlas::record(VkCommandBuffer commands) {
                                 {layout_.tile_texels, layout_.tile_texels}};
         vkCmdBeginRendering(commands, &rendering);
         const std::vector<Caster>& casters = casters_[k];
-        if (!casters.empty() && indices != nullptr && indices->buffer != VK_NULL_HANDLE) {
+        if (drawable && !casters.empty()) {
             const auto tile = static_cast<float>(layout_.tile_texels);
             const VkViewport viewport{
                 static_cast<float>(x), static_cast<float>(y), tile, tile, 0.0f, 1.0f};
             vkCmdSetViewport(commands, 0, 1, &viewport);
             vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
-            vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
             push.light_projection = light_projection(lights_[k], layout_);
             vkCmdPushConstants(commands, pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
                                sizeof(push), &push);
-            vkCmdBindIndexBuffer(commands, indices->buffer, 0, VK_INDEX_TYPE_UINT32);
             for (const Caster& caster : casters) {
                 vkCmdDrawIndexed(commands, caster.range.index_count, 1, caster.range.first_index,
                                  static_cast<std::int32_t>(caster.range.first_vertex),
