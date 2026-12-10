@@ -180,7 +180,10 @@ class StandardTier {
     // Records one frame into a command buffer that is recording, outside any rendering. The
     // first frame recorded renders the lights' shadow maps first; later frames reuse them, as
     // neither the scene nor the lights can change, so command buffers must be submitted in the
-    // order they were recorded. Before it, the frame waits for fragment and compute shader reads
+    // order they were recorded, and the first one must be submitted at all: a tier whose first
+    // frame was recorded and then dropped (a failed submit) has no maps, so make a new tier. Not
+    // thread-safe, though const: the first frame changes what the tier knows of its maps. Before
+    // it, the frame waits for fragment and compute shader reads
     // and transfer reads of the HDR image by earlier commands on the queue, so frames may follow
     // one another without the caller's barriers; it discards what the image held. After it, the HDR
     // image is in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, its writes visible to fragment and
