@@ -2103,7 +2103,7 @@ area = "editor"
 type = "feature"
 size = "S"
 owner = "agent"
-blocked_by = ["M1-25", "M2-06"]
+blocked_by = ["M1-25", "M2-06", "M2-63"]
 touches = ["libs/editor/include/cs/editor/commands/openings.hpp", "libs/editor/src/commands/openings.cpp", "libs/editor/include/cs/editor/commands/finishes.hpp", "libs/editor/src/commands/finishes.cpp", "libs/editor/tests/test_openings.cpp", "data/finishes/wall-"]
 goal = "Doorways and passages on walls, and paint colours on wall faces from the built-in finishes, as commands."
 context = [
@@ -3082,7 +3082,7 @@ area = "doc"
 type = "bug"
 size = "M"
 owner = "agent"
-blocked_by = ["M2-22"]
+blocked_by = ["M2-22", "M2-63"]
 touches = ["libs/doc/src/project_io.cpp", "libs/doc/include/cs/doc/project_io.hpp", "libs/doc/tests/test_project_io_memory.cpp"]
 goal = "A project file from someone else cannot exhaust memory. Today project.json is parsed into nlohmann's tree of the whole file before any limit is checked, at about 36 bytes per byte of input, so a hostile 64 MiB file of empty objects peaks near 2.3 GB before it is rejected (measured in M1-08, #117). Reading should stream into the typed document and refuse a file as soon as it crosses a limit."
 context = [
@@ -3769,7 +3769,7 @@ area = "ci"
 type = "chore"
 size = "M"
 owner = "agent"
-blocked_by = ["M1-40", "M1-52", "M2-58"]
+blocked_by = ["M1-40", "M1-52", "M2-58", "M2-63"]
 touches = ["cmake/CsModule.cmake", "CMakePresets.json", ".github/workflows/fuzz.yml", "libs/core/fuzz/corpus/", "libs/editor/fuzz/title_from_file_name.cpp", "libs/editor/fuzz/corpus/", "libs/ui/src/sample_manifest.hpp", "libs/ui/src/sample_manifest.cpp", "libs/ui/src/features/sample_paintings.cpp", "libs/ui/fuzz/read_sample_manifest.cpp", "libs/ui/fuzz/corpus/", "libs/ui/tests/test_sample_manifest.cpp", "docs/dependencies.md"]
 goal = "CLAUDE.md's rule that every parser has a libFuzzer target holds, and the targets run somewhere other than a developer's shell. Today the two targets (read_exr, load_texture) start from nothing with -runs=1000, no workflow builds the fuzz preset, M2 exit criterion 9 (60 s without findings) is a manual step, the sample-painting manifest reader sits in an anonymous namespace of a Qt feature with no target, and editor::title_from_file_name repairs hostile bytes with none. Filed by the review of 1 December 2026 (F-core-004, F-ci-004, F-ui-003, F-editor-005, F-assets-008)."
 context = [
@@ -3888,6 +3888,114 @@ verification = [
   "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L engine",
   "ctest --preset release -L accuracy && ctest --preset release -L golden",
 ]
+
+[[tasks]]
+id = "M2-63"
+epic = "E2.2"
+title = "Projects keep copies of the frame styles and finishes they use"
+area = "doc"
+type = "feature"
+size = "M"
+owner = "agent"
+blocked_by = ["M2-06", "M2-64", "M2-22", "M1-52", "M2-42", "M2-53", "M1-25", "M1-26", "M1-27", "M1-37", "M1-50"]
+touches = ["libs/doc/include/cs/doc/transaction.hpp", "libs/doc/src/transaction.cpp", "libs/doc/src/project_io.cpp", "libs/doc/include/cs/doc/project_io.hpp", "libs/doc/tests/test_library_refs.cpp", "libs/doc/tests/data/every_component/project.json", "libs/doc/tests/test_project_io.cpp", "libs/editor/include/cs/editor/commands/hanging.hpp", "libs/editor/src/commands/hanging.cpp", "tests/scenes/skeleton/project.json", "libs/ui/src/features/sample_paintings.cpp", "libs/ui/src/features/skeleton_commands.cpp"]
+goal = "A project opens the same on every machine because it holds copies of every frame style and finish it uses (ADR 0008), and the document refuses one that does not, on load and on every commit, as it already does for fixture types. Filed from the review of M2-06 (#62) as #233; given an ID by the groom of 9 December 2026."
+context = [
+  "M2-06 (#62) added Library::frame_styles and finishes, load_library and missing_definitions(data, built_in). It left Framing::style, Wall::finish_a/finish_b and Room::floor_finish/ceiling_finish as unchecked LibraryIdText in project_io.cpp's describe(): making them Refs there would have broken the skeleton's style \"box\", editor::add_work (default_frame_style = \"box\"), the every_component fixture and the doc, editor and world tests",
+  "Transaction can set and remove fixture types only, so no command can copy a built-in frame style or finish into a project yet; M2-03's set_face_finish needs exactly that",
+  "A frame style's finish in the same library, and a Framing's width_m above its style's rebate_m, are checked on load only today; with the style a Ref both can run on every commit",
+  "add_work and add_work_in_row take the built-in library to copy from; M2-64 loads it in the app, so the two ui callers (sample_paintings.cpp, skeleton_commands.cpp) pass the main window's library: one argument each",
+]
+acceptance = [
+  "Transaction::set_frame_style, remove_frame_style, set_finish and remove_finish, with ChangeList entries, mirroring the fixture type calls; undo and redo restore them",
+  "Framing::style, the wall and room finishes and FrameStyle::finish resolve against the project's library on load and in check_references (every commit), with a ReferenceError or ProjectError naming the member; a reference to a missing definition is refused",
+  "editor::add_work (and add_work_in_row) copy the frame style they use, with its finish, into the project in the same transaction; \"box\" is replaced by a built-in style",
+  "The skeleton and the every_component fixture hold copies of what they use and still round-trip byte for byte",
+  "ctest --preset debug -L doc and -L editor pass; QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$' passes",
+]
+out_of_scope = ["Locating and loading the built-in library in the app (M2-64)", "The UI for picking finishes (M2-34)"]
+verification = [
+  "cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L doc && ctest --preset debug -L editor",
+  "cmake --preset app && cmake --build --preset app && QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'",
+]
+
+[[tasks]]
+id = "M2-64"
+epic = "E2.2"
+title = "The app finds and loads the built-in library at start"
+area = "ui"
+type = "feature"
+size = "S"
+owner = "agent"
+blocked_by = ["M2-06", "M1-40", "M1-26", "M1-45", "M1-50"]
+touches = ["libs/ui/CMakeLists.txt", "libs/ui/src/features/library.cpp", "libs/ui/include/cs/ui/main_window.hpp", "libs/ui/src/main_window.cpp", "libs/ui/tests/test_library_ui.cpp"]
+goal = "The app finds the built-in library (data/frames/, data/finishes/) and loads it once at start, so that commands which copy a frame style or finish into a project (M2-03, M2-08 and M2-63) have it to copy from. Filed from the review of M2-06 (#62) as #234; given an ID by the groom of 9 December 2026."
+context = [
+  "doc::load_library(folder) (#62) reads <folder>/frames/*.json and <folder>/finishes/*.json and throws ProjectError naming the file and JSON path; today only tests call it, with CS_SOURCE_DIR \"/data\"",
+  "libs/ui/CMakeLists.txt already finds the sample paintings through a compile definition, CS_SAMPLE_MANIFESTS_DIR; packaging them with the app is M4's (#23). The built-in library follows the same pattern until then",
+  "A broken or missing library must not stop the app from opening a project: the project holds its own copies",
+]
+acceptance = [
+  "The main window holds the built-in doc::Library, loaded once at start from a CS_LIBRARY_DIR compile definition pointing at data/",
+  "A library file that fails to load is reported once in the UI with the file and JSON path from the ProjectError, and the app still opens projects",
+  "[ui] An offscreen test finds the six built-in frame styles in the main window's library, and with a broken library folder finds the message",
+  "QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$' passes",
+]
+out_of_scope = ["Packaging data/ with installers and portable builds (M4, #23)", "Copying definitions into projects (M2-63)"]
+verification = ["cmake --preset app && cmake --build --preset app && QT_QPA_PLATFORM=offscreen ctest --preset app -L '^ui$'"]
+
+[[tasks]]
+id = "M2-65"
+epic = "E2.6"
+title = "A failed image write leaves the earlier file, not a truncated one"
+area = "core"
+type = "bug"
+size = "S"
+owner = "agent"
+blocked_by = ["M2-53"]
+touches = ["libs/core/src/image_io.cpp", "libs/core/src/image.cpp", "libs/core/include/cs/core/image_io.hpp", "libs/core/include/cs/core/image.hpp", "libs/core/tests/test_image_io.cpp", "libs/core/tests/test_image.cpp"]
+goal = "A failed image write never leaves a broken file under the name asked for, and never destroys the file that was there before. Today write_exr, write_png, write_display_png, write_srgb8_png and Image::write_ppm write straight to their final path. Filed from the review of M2-53 (#211) as #237; given an ID by the groom of 9 December 2026."
+context = [
+  "M2-53 (#211) made write_bytes (image_io.cpp) and Image::write_ppm (image.cpp) close their stream and check it again, so an error at the final flush is reported; the file is still left, truncated, under its final name, and any earlier file of that name is already overwritten",
+  "doc::save_project_folder (project_io.cpp) writes project.json.tmp, removing a stale one first, renames it over project.json, and removes the temporary on failure: follow the same pattern",
+  "Callers: cs-render's renders (apps/cs-render/main.cpp), the golden runner's outputs (golden.cpp), which already writes a temporary for --update by hand. A truncated render.exr or golden reference looks valid to the next tool that reads it",
+  "std::filesystem::rename replaces an existing target on Linux, macOS and MSVC",
+]
+acceptance = [
+  "Every core image writer writes to a temporary file in the target's folder and renames it over the target; on any failure it removes the temporary, throws std::runtime_error naming the path with cs::path_text, and leaves the target absent or, if it existed, byte for byte as it was",
+  "A stale temporary left by an earlier failed write, or planted in the folder, is removed or replaced, never read and never kept",
+  "[core] For each writer, a failed write (a directory where the temporary goes; on Linux also RLIMIT_FSIZE with SIGXFSZ ignored, in a test of its own) leaves an existing target unchanged and no temporary behind; a successful write over an existing file replaces it",
+  "image_io.hpp and image.hpp say that writes are atomic in this sense",
+  "ctest --preset debug -L '^core$' passes, and so does ci.yml's Windows job",
+]
+out_of_scope = ["Removing golden.cpp's hand-made temporary (a later cs-render task)", "Writes outside core: assets' write_file in project_assets.cpp is a candidate for the same treatment"]
+verification = ["cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L '^core$'"]
+
+[[tasks]]
+id = "M2-66"
+epic = "E2.1"
+title = "A wall that ends against the middle of another is joined to it"
+area = "geom"
+type = "feature"
+size = "S"
+owner = "agent"
+blocked_by = ["M2-01"]
+touches = ["libs/geom/include/cs/geom/walls.hpp", "libs/geom/src/walls.cpp", "libs/geom/tests/test_walls.cpp"]
+goal = "Partition walls drawn from the middle of a gallery wall meet it cleanly, as walls meeting end to end already do. Today geom::wall_meshes joins walls only where their ends are equal; a wall whose end lies on another wall's centre line, away from its ends, is not joined, so the two overlap. Filed from the review of M2-01 (#56, PR #238) by the groom of 9 December 2026."
+context = [
+  "walls.hpp: \"A wall that ends against the middle of another is not joined: the two overlap.\" Joints group ends that are exactly equal (walls.cpp, the sort of EndPoint)",
+  "At a T the abutting wall's end is cut along the through wall's facing face, and that face is divided at the two edges where they meet, so the meshes stay watertight: shared corners bit for bit, as at end-to-end joints",
+  "M2-02's wall tool snaps only to endpoints until this lands (comment on #73); once it does, the tool may snap an end onto a wall's centre line",
+  "Openings of the through wall must stay clear of the T, as they stay clear of end joints",
+]
+acceptance = [
+  "wall_meshes joins a wall whose end lies on another wall's centre line, strictly between its ends (within 1e-9 m), at any angle the end joints accept: the abutting wall ends on the through wall's face, and the through wall stays whole",
+  "[geom][accuracy] A T of a 6 m wall and a 3 m partition at 90 and 60 degrees: every wall's mesh is closed, they share the T's corners bit for bit, and their summed volume equals the analytic volume (through wall plus the partition from the face) within 1e-9 m^3, the tolerance of the end-joint tests",
+  "An opening of the through wall that reaches into the T is refused with a problem naming the wall and the opening",
+  "ctest --preset debug -L geom passes",
+]
+out_of_scope = ["Snapping to a wall's middle in the wall tool (M2-02 or later)", "Walls that cross each other (an X)"]
+verification = ["cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L geom"]
 
 # ---------------------------------------------------------------------------------------------
 # M3: only the spikes are filed (groom of 16 November 2026), so that their decisions are ready
