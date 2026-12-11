@@ -371,8 +371,10 @@ void StandardTier::resize(std::uint32_t width, std::uint32_t height) {
     destroy_image(*device_, old_hdr, old_hdr_allocation, old_hdr_view);
 }
 
-void StandardTier::discard_shadows() {
-    shadows_->invalidate();
+void StandardTier::discard_shadows() const {
+    if (shadows_in_last_record_)
+        shadows_->invalidate();
+    shadows_in_last_record_ = false;
 }
 
 // Copies the lights to a device-local buffer through a staging buffer, and clears the white
@@ -614,6 +616,7 @@ void StandardTier::create_pipeline() {
 }
 
 void StandardTier::record(VkCommandBuffer commands, const world::Camera& camera) const {
+    shadows_in_last_record_ = false;
     ForwardPush push{};
     set_view(push, camera, width_, height_); // throws before anything is recorded
     push.vertices = scene_->vertices().address;
@@ -623,7 +626,8 @@ void StandardTier::record(VkCommandBuffer commands, const world::Camera& camera)
     push.light_count = static_cast<std::uint32_t>(light_count_);
 
     // The lights' shadow maps, the first time: the scene and the lights cannot change after.
-    shadows_->record(commands);
+    const bool first = !shadows_->initialised();
+    shadows_in_last_record_ = shadows_->record(commands) > 0 || first;
 
     // Both images start from UNDEFINED, discarding the last frame: after the reads of the HDR
     // image that may follow a frame (a tone-mapping or reduction pass, a readback), and after
@@ -749,7 +753,7 @@ StandardImages StandardTier::render(const world::Camera& camera) const {
         commands.submit_and_wait();
     } catch (...) {
         // The shadow maps that record() rendered may never have run.
-        shadows_->invalidate();
+        discard_shadows();
         throw;
     }
     readback.invalidate();

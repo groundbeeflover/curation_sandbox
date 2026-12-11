@@ -33,8 +33,10 @@
 #include <cs/world/world.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -244,6 +246,56 @@ void record_and_drop(const Device& gpu, const std::function<void(VkCommandBuffer
     record_commands(gpu, false, record);
 }
 
+// Command buffers submitted one after another without waiting for any of them, as the viewport's
+// frames in flight are: wait() then waits for all of them. Synchronisation validation (on in the
+// tests' devices) checks the barriers between the submissions.
+class InFlight {
+  public:
+    explicit InFlight(const Device& gpu) : gpu_(&gpu) {
+        VkCommandPoolCreateInfo pool_info{};
+        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pool_info.queueFamilyIndex = gpu.queue_family();
+        REQUIRE(vkCreateCommandPool(gpu.device(), &pool_info, nullptr, &pool_) == VK_SUCCESS);
+    }
+    ~InFlight() {
+        wait();
+        vkDestroyCommandPool(gpu_->device(), pool_, nullptr);
+    }
+    InFlight(const InFlight&) = delete;
+    InFlight& operator=(const InFlight&) = delete;
+
+    // Records one command buffer and submits it, without waiting.
+    void submit(const std::function<void(VkCommandBuffer)>& record) {
+        VkCommandBufferAllocateInfo command_info{};
+        command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        command_info.commandPool = pool_;
+        command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        command_info.commandBufferCount = 1;
+        VkCommandBuffer commands = VK_NULL_HANDLE;
+        REQUIRE(vkAllocateCommandBuffers(gpu_->device(), &command_info, &commands) == VK_SUCCESS);
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        REQUIRE(vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS);
+        record(commands);
+        REQUIRE(vkEndCommandBuffer(commands) == VK_SUCCESS);
+        VkCommandBufferSubmitInfo command_submit{};
+        command_submit.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        command_submit.commandBuffer = commands;
+        VkSubmitInfo2 submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        submit_info.commandBufferInfoCount = 1;
+        submit_info.pCommandBufferInfos = &command_submit;
+        REQUIRE(vkQueueSubmit2(gpu_->queue(), 1, &submit_info, VK_NULL_HANDLE) == VK_SUCCESS);
+    }
+
+    void wait() { REQUIRE(vkQueueWaitIdle(gpu_->queue()) == VK_SUCCESS); }
+
+  private:
+    const Device* gpu_;
+    VkCommandPool pool_ = VK_NULL_HANDLE;
+};
+
 // Records the atlas's out-of-date maps, submits them and waits: how many it rendered.
 std::size_t record_atlas(const Device& gpu, ShadowAtlas& atlas) {
     std::size_t rendered = 0;
@@ -418,8 +470,9 @@ TEST_CASE("shadows: a light's map covers its lit cone, at most 75 degrees, and e
     // So:
     // - the map answers for the whole lit cone: shadow_extent >= tan(half-angle);
     // - the map stays in its tile: shadow_scale * shadow_extent <= 0.5 / columns;
-    // - a lit point's filter (shadow_filter_radius_texels on either side) stays in the tile:
-    //   shadow_scale * tan(half-angle) + filter radius <= 0.5 / columns;
+    // - a lit point's filter stays in the tile: shadow_scale * tan(half-angle) plus its reach
+    //   (shadow_filter_reach_texels, more than the 2.5 texels it reaches along an axis)
+    //   <= 0.5 / columns;
     // - and the tile is not wasted: the lit cone spans at least half of it. The widening is a few
     //   texels; half the tile leaves room for one that widens the angle rather than its tangent
     //   (14.9 times more in tangent at 75 degrees) on the 256-texel half-tiles of 40 lights on a
@@ -465,7 +518,7 @@ TEST_CASE("shadows: a light's map covers its lit cone, at most 75 degrees, and e
                                       << scale << ", tile half-width " << half_tile << " uv");
                 CHECK(extent >= t * (1.0 - 1e-6));
                 CHECK(scale * extent <= half_tile * (1.0 + 1e-6));
-                CHECK(scale * t + cs::gpu::shadow_filter_radius_texels * texel <=
+                CHECK(scale * t + cs::gpu::shadow_filter_reach_texels * texel <=
                       half_tile * (1.0 + 1e-6));
                 CHECK(scale * t >= 0.5 * half_tile);
             }
@@ -495,9 +548,10 @@ TEST_CASE("shadows: assign_shadow_maps refuses a layout with fewer tiles than li
         cs::gpu::assign_shadow_maps(std::span<LightData>(), cs::gpu::shadow_layout(0, 16384)));
 }
 
-TEST_CASE("shadows: a texel of a light's map spans d / (shadow_scale * atlas_texels) metres at d "
-          "along its axis, and the footprint is 2.5 of them over the cosine of incidence",
-          "[gpu][shadows][accuracy]") {
+TEST_CASE(
+    "shadows: a texel of a light's map spans d / (shadow_scale * atlas_texels) metres at d "
+    "along its axis, and the footprint is 2 sqrt(2) + 0.5 of them over the cosine of incidence",
+    "[gpu][shadows][accuracy]") {
     // A texel is 1 / atlas_texels of atlas uv; uv moves shadow_scale per unit of x / z; so at
     // depth z = d along the axis it spans d / (shadow_scale * atlas_texels) metres across the beam.
     const auto cone = uniform_cone(60.0 * degrees);
@@ -739,6 +793,29 @@ TEST_CASE("shadows: the atlas refuses another number of lights", "[gpu][shadows]
     CHECK(atlas.light_count() == 2);
 }
 
+TEST_CASE("shadows: the atlas refuses lights whose shadow fields are not their tiles'",
+          "[gpu][shadows]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const world::World w = two_spots_world();
+    const Scene scene(*gpu, w, no_loader());
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
+    atlas.set_scene(scene);
+    CHECK(record_atlas(*gpu, atlas) == 2);
+
+    // The fields a fresh table has (none), and light 1's tile given to light 0.
+    const LightTable unassigned = cs::gpu::make_light_table(w.lights);
+    CHECK_THROWS_AS(atlas.set_lights(unassigned.lights), std::invalid_argument);
+    std::vector<LightData> swapped = table.lights;
+    swapped[0].shadow_centre = table.lights[1].shadow_centre;
+    CHECK_THROWS_AS(atlas.set_lights(swapped), std::invalid_argument);
+    // Nothing changed: no map is out of date, and the fields the constructor gave are accepted.
+    CHECK_FALSE(atlas.out_of_date(0));
+    CHECK_FALSE(atlas.out_of_date(1));
+    atlas.set_lights(table.lights);
+    CHECK(record_atlas(*gpu, atlas) == 0);
+}
+
 TEST_CASE("shadows: the Standard tier renders each light's map in its first frame and never "
           "again",
           "[gpu][shadows][standard]") {
@@ -844,6 +921,70 @@ TEST_CASE("shadows: a Standard tier whose first frame was dropped draws its shad
     // device.
     CHECK(images.illuminance_lux == expected.illuminance_lux);
     CHECK(umbra_pixels(images, camera).lit == 0);
+
+    // A dropped frame that drew no maps, or a camera the tier refused, loses nothing: the next
+    // frame draws none.
+    record_and_drop(*gpu, [&](VkCommandBuffer commands) { tier.record(commands, camera); });
+    tier.discard_shadows();
+    world::Camera refused = camera;
+    refused.forward = dvec3(0.0);
+    record_and_drop(*gpu, [&](VkCommandBuffer commands) {
+        CHECK_THROWS_AS(tier.record(commands, refused), std::invalid_argument);
+    });
+    tier.discard_shadows();
+    CHECK(tier.render(camera).illuminance_lux == expected.illuminance_lux);
+    CHECK(tier.shadow_maps_rendered() == 2 * w.lights.size());
+}
+
+TEST_CASE("shadows: frames in flight, the maps drawn again between them, draw what a new tier "
+          "draws, without hazards",
+          "[gpu][shadows][standard]") {
+    // record() waits for the lighting pass's reads of earlier frames before drawing the maps
+    // again, and for their drawing of the maps through the barrier that ends it (shadows.cpp):
+    // here no frame is waited for before the next is submitted, so synchronisation validation
+    // sees every hazard there would be between them.
+    const std::unique_ptr<Device> gpu = make_device();
+    const world::World w = two_spots_world();
+    const Scene scene(*gpu, w, no_loader());
+    const world::Camera camera = two_spots_camera();
+    const StandardTier fresh(*gpu, scene, w.lights, two_spots_width, two_spots_height);
+    const StandardImages expected = fresh.render(camera);
+
+    const StandardTier tier(*gpu, scene, w.lights, two_spots_width, two_spots_height);
+    {
+        InFlight frames(*gpu);
+        frames.submit([&](VkCommandBuffer commands) { tier.record(commands, camera); }); // maps
+        tier.discard_shadows(); // as if it had not run: the next frame draws them again
+        frames.submit([&](VkCommandBuffer commands) { tier.record(commands, camera); }); // maps
+        frames.submit([&](VkCommandBuffer commands) { tier.record(commands, camera); });
+        frames.wait();
+    }
+    CHECK(tier.shadow_maps_rendered() == 2 * w.lights.size());
+    CHECK(tier.render(camera).illuminance_lux == expected.illuminance_lux);
+}
+
+TEST_CASE("shadows: the atlas's maps drawn again with earlier drawings still in flight",
+          "[gpu][shadows]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const world::World w = two_spots_world();
+    const Scene scene(*gpu, w, no_loader());
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
+    atlas.set_scene(scene);
+    const ShadowLayout layout = atlas.layout();
+    std::size_t rendered = 0;
+    {
+        InFlight submissions(*gpu);
+        submissions.submit([&](VkCommandBuffer commands) { rendered += atlas.record(commands); });
+        atlas.set_lights(shadowed_table(two_spots(light1_m + dvec3(0.1, 0.0, 0.0)), layout).lights);
+        submissions.submit([&](VkCommandBuffer commands) { rendered += atlas.record(commands); });
+        atlas.invalidate();
+        submissions.submit([&](VkCommandBuffer commands) { rendered += atlas.record(commands); });
+        submissions.wait();
+    }
+    // Both, light 1 alone, then both again.
+    CHECK(rendered == 5);
+    CHECK(atlas.maps_rendered() == 5);
 }
 
 TEST_CASE("shadows: a resized Standard tier keeps its shadow maps and draws as a new tier of that "
@@ -892,34 +1033,62 @@ TEST_CASE("shadows: a Standard tier without lights renders no map", "[gpu][shado
 
 // ---- A shadow, against the analytic answer -----------------------------------------------------
 
-TEST_CASE("shadows: an opaque square between a spot and the floor leaves 0 lux in its umbra and "
-          "I cos / d^2 outside it, the edge filtered within shadow_footprint_m",
-          "[gpu][shadows][accuracy]") {
+namespace {
+
+// The signed distance from a floor point to a square of half-width half_m centred on the origin
+// and turned turn_rad about z: Euclidean outside it, minus the distance to its nearest side
+// inside.
+double square_distance_m(dvec3 p, double half_m, double turn_rad) {
+    const double c = std::cos(turn_rad);
+    const double s = std::sin(turn_rad);
+    const glm::dvec2 q{std::abs(c * p.x + s * p.y) - half_m, std::abs(-s * p.x + c * p.y) - half_m};
+    return glm::length(glm::max(q, glm::dvec2(0.0))) + std::min(std::max(q.x, q.y), 0.0);
+}
+
+} // namespace
+
+TEST_CASE(
+    "shadows: an opaque square between a spot and the floor, square to the map or turned 20, "
+    "30 or 45 degrees, leaves 0 lux in its umbra and I cos / d^2 outside it, the edge filtered "
+    "within shadow_footprint_m",
+    "[gpu][shadows][accuracy]") {
     // A uniform 60 degree cone 2 m above the floor, aimed straight down, and a 0.4 m square at
-    // z = 1 centred under it. From a point light the square's shadow is the square scaled by
-    // 2 / 1 from the light: |x|, |y| < 0.4 m on the floor. The cone lights the floor out to
+    // z = 1 centred under it, its sides along the map's axes or turned about z. From
+    // a point light the square's shadow is the square scaled by 2 / 1 from the light: a 0.8 m
+    // square on the floor, turned as the square is. The cone lights the floor out to
     // 2 tan 30 = 1.155 m.
     //
-    // A floor point at Chebyshev distance s = max(|x|, |y|) - 0.4 from the shadow's square:
+    // A floor point at signed Euclidean distance s from the shadow (negative inside):
     // - inside it by more than the footprint (s < -footprint): the light is hidden, 0 lux;
-    // - outside by more than the footprint (s > footprint; its Euclidean distance to the square
-    //   is at least s): I cos / d^2, the uniform cone's I exact in the tier's table;
+    // - outside by more than the footprint (s > footprint): I cos / d^2, the uniform cone's I
+    //   exact in the tier's table;
     // - between: some fraction of it, from 0 to 1 (percentage-closer filtering).
     // The floor is perpendicular to the light's axis, so every floor point is 2 m along it, and
     // the map's texel is the same size everywhere on it; the footprint divides it by the cosine
-    // of incidence, which only widens it off the axis. So the footprint bounds the edge's blur
-    // exactly; no further margin is added.
+    // of incidence, which only widens it off the axis. The filter reads texels within 2 texels of
+    // the projection along each of the map's axes, so an edge at 45 degrees to them is reached
+    // from the square's corners, 2 sqrt(2) texels away: the footprint's reach (shadows.hpp).
+    // Whether a corner tap crosses an edge depends on where the edge falls between texels; along
+    // a side turned exactly 45 degrees that phase is the same everywhere, so the sides at 20 and
+    // 30 degrees, which sweep through every phase, are the ones that catch a short reach. With a
+    // reach of 2 texels, 4 pixels of their umbras read light on lavapipe and RADV alike.
     //
     // Tolerances: outside the shadow, 1e-3, the agreement the Standard tier's accuracy tests
     // hold it to against the engine (float arithmetic, a few 1e-6; a filter that does not return
     // exactly 1 in the open shows above it). In the umbra, 1e-6 of the unshadowed value: the
     // filter's weight is exactly 0 there, and any light that leaks past is an error.
+    const double turn_deg = GENERATE(0.0, 20.0, 30.0, 45.0);
+    INFO("the square turned " << turn_deg << " degrees");
+    const double turn = turn_deg * degrees;
     const std::unique_ptr<Device> gpu = make_device();
     const dvec3 light_m{0.0, 0.0, 2.0};
     world::World w;
     w.meshes = {floor_mesh(0.0, 0.0, 10.0, 10.0), floor_mesh(0.0, 0.0, 0.2, 0.2, 1.0)};
     w.materials = {world::LambertMaterial{dvec3(0.8)}};
-    w.instances = {instance(0, 0), instance(1, 0)};
+    world::Instance square = instance(1, 0);
+    square.transform[0] = glm::dvec4(std::cos(turn), std::sin(turn), 0.0, 0.0);
+    square.transform[1] = glm::dvec4(-std::sin(turn), std::cos(turn), 0.0, 0.0);
+    w.instances = {instance(0, 0), square};
     w.lights = {spot_light(light_m, {0.0, 0.0, 0.0}, uniform_cone(60.0 * degrees))};
     const world::Light& lamp = w.lights.front();
     const Scene scene(*gpu, w, no_loader());
@@ -928,8 +1097,8 @@ TEST_CASE("shadows: an opaque square between a spot and the floor leaves 0 lux i
     const LightData data = shadowed_table(w.lights, layout).lights.front();
     const dvec3 up{0.0, 0.0, 1.0};
     constexpr double shadow_half_m = 0.4;
-    // The footprint on the axis: about 2.5 texels of 2.3 mm, so 6 mm; the regions below are
-    // centimetres wide.
+    // The footprint on the axis: 2 sqrt(2) + 0.5 = 3.33 texels of 2.3 mm, so 8 mm; the regions
+    // below are centimetres wide.
     const double footprint_on_axis = cs::gpu::shadow_footprint_m(data, layout, {}, up);
     REQUIRE(footprint_on_axis > 0.0);
     REQUIRE(footprint_on_axis < 0.02);
@@ -957,7 +1126,7 @@ TEST_CASE("shadows: an opaque square between a spot and the floor leaves 0 lux i
                 const double expected = unshadowed_floor_lux(lamp, p);
                 REQUIRE(expected > 0.0);
                 const double footprint = cs::gpu::shadow_footprint_m(data, layout, p, up);
-                const double s = std::max(std::abs(p.x), std::abs(p.y)) - shadow_half_m;
+                const double s = square_distance_m(p, shadow_half_m, turn);
                 const double lux = lux_at(images, x, y);
                 if (s < -footprint) {
                     ++umbra;
@@ -985,13 +1154,15 @@ TEST_CASE("shadows: an opaque square between a spot and the floor leaves 0 lux i
         CHECK(worst_open <= 1e-3);
     }
 
-    SECTION("across the shadow's edge, at 0.3 mm a pixel") {
-        // Centred on the edge x = 0.4, 129 x 65 pixels over 79 x 40 mm: the edge's blur, a few
-        // millimetres either side, spans a dozen pixels and more.
+    SECTION("across the middle of one of the shadow's sides, at 0.3 mm a pixel") {
+        // Centred on the middle of the side facing +x (turned with the square), 129 x 65 pixels
+        // over 79 x 40 mm: the edge's blur, a few millimetres either side, spans a dozen pixels
+        // and more. Turned 45 degrees, the side crosses the picture diagonally.
         constexpr int width = 129;
         constexpr int height = 65;
         const StandardTier tier(*gpu, scene, w.lights, width, height);
-        const world::Camera camera = looking_down(shadow_half_m, 0.0, 0.5, 0.04);
+        const world::Camera camera =
+            looking_down(shadow_half_m * std::cos(turn), shadow_half_m * std::sin(turn), 0.5, 0.04);
         const StandardImages images = tier.render(camera);
 
         int umbra = 0;
@@ -1002,11 +1173,11 @@ TEST_CASE("shadows: an opaque square between a spot and the floor leaves 0 lux i
                 const dvec3 p = floor_point(camera, width, height, x, y);
                 const double expected = unshadowed_floor_lux(lamp, p);
                 const double footprint = cs::gpu::shadow_footprint_m(data, layout, p, up);
-                // |y| < 2 cm: the edge x = 0.4 is the nearest side of the shadow.
-                const double s = p.x - shadow_half_m;
+                const double s = square_distance_m(p, shadow_half_m, turn);
                 const double lux = lux_at(images, x, y);
-                INFO("pixel (" << x << ", " << y << ") at x = " << p.x << " m: " << lux
-                               << " lux, unshadowed " << expected << ", footprint " << footprint);
+                INFO("pixel (" << x << ", " << y << ") at (" << p.x << ", " << p.y << ") m, " << s
+                               << " m from the shadow: " << lux << " lux, unshadowed " << expected
+                               << ", footprint " << footprint);
                 if (s < -footprint) {
                     ++umbra;
                     if (!(lux <= 1e-6 * expected)) {

@@ -52,7 +52,8 @@ class ViewRenderer {
                                        const std::filesystem::path& assets_folder);
     // The size in pixels. The same size changes nothing; a new one resizes the tier and makes the
     // pass again. A size of 0 drops the pass: nothing is drawn until a size with area comes. Throws
-    // as gpu::StandardTier::resize does; the renderer then has no tier until the next world.
+    // as gpu::StandardTier::resize does; the renderer then has no tier, and the next size with
+    // area (or the next world) makes one.
     void set_size(std::uint32_t width, std::uint32_t height);
 
     void set_camera(const world::Camera& camera) {

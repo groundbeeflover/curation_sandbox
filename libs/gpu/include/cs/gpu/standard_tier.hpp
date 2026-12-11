@@ -195,13 +195,15 @@ class StandardTier {
     void record(VkCommandBuffer commands, const world::Camera& camera) const;
 
     // How many shadow maps record() has rendered: the number of lights after the first frame,
-    // and as many again after each discard_shadows().
+    // and as many again after each discard_shadows() that follows a frame which drew them.
     [[nodiscard]] std::uint64_t shadow_maps_rendered() const;
 
-    // Commands that record() filled will not be submitted (a failed submit, a frame thrown away):
-    // the next record() renders every shadow map again, as the first did. render() does this
-    // itself when its submission fails.
-    void discard_shadows();
+    // The commands that the last record() filled will not be submitted (a failed submit, a frame
+    // thrown away). When that record() drew shadow maps, the next one draws every map again, as
+    // the first did; when it drew none (most frames, or a camera it refused), nothing changes.
+    // render() does this itself when its submission fails. Const, as record() is, and not
+    // thread-safe either.
+    void discard_shadows() const;
 
     // Another size: new HDR and depth images, which hdr_image() and hdr_view() then name, so a
     // ToneMapPass made for the old ones must be made again. The pipeline, the lights and their
@@ -249,6 +251,8 @@ class StandardTier {
     // Rendered by the first record(), which is const as the frame it records is: the maps it
     // fills are a cache of what the scene and the lights already say.
     std::unique_ptr<ShadowAtlas> shadows_;
+    // Whether the last record() recorded commands of the shadow pass, for discard_shadows().
+    mutable bool shadows_in_last_record_ = false;
 
     void check_size(std::uint32_t width, std::uint32_t height) const;
     void create_targets(); // the HDR and depth images, at width_ x height_

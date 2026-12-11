@@ -24,8 +24,9 @@
 // The lookup. A surface point is lit by a light when no surface of its map lies nearer the light
 // along the same line. The shader compares the 4 x 4 texels nearest the point's projection, with
 // tent weights (as 3 x 3 bilinear taps one texel apart would weigh them), and returns the
-// weighted fraction that see the light: the filter blurs a shadow's edge over
-// shadow_filter_radius_texels texels of the map on either side. Each texel is compared with the
+// weighted fraction that see the light: the filter blurs a shadow's edge over as far as its
+// texels reach, shadow_filter_reach_texels texels of the map from the point's projection. Each
+// texel is compared with the
 // depth the point's own plane has along that texel's line (receiver-plane depth), so a flat
 // surface does not shadow itself however steeply the light meets it; the point is first moved
 // shadow_normal_offset_texels texels (the map's texel size at the point's distance) along its
@@ -38,7 +39,7 @@
 // (ADR 0002). A surface within shadow_near_m of a light does not shadow it here (the engine's
 // gap is shadow_gap_m, about 0.4 mm); a luminaire sits in the surface it hangs from or in front
 // of it, and nothing else comes that close. A light whose lit cone is wider than
-// max_shadow_half_angle_rad casts no shadow beyond it.
+// max_shadow_half_angle_rad casts no shadow beyond it, where the engine's does.
 //
 // Glazing (world::Part::glazing, milestone 2's M2-08) is to cast no shadow until milestone 3, as
 // in the engine. The scene does not mark glazing yet, so every instance casts a shadow.
@@ -75,13 +76,17 @@ inline constexpr double max_shadow_half_angle_rad = 75.0 * std::numbers::pi / 18
 // Surfaces nearer the light than this, along its axis, cast no shadow.
 inline constexpr double shadow_near_m = 0.01;
 
-// The filter (above): how far it blurs a shadow's edge, and how far the point is moved along its
-// normal before the comparison, both in texels of the map at the point's distance. Their sum is
-// the footprint, in texels, within which a shadow's edge is not where the engine has it.
-inline constexpr double shadow_filter_radius_texels = 2.0;
+// The filter (above): how far from the point's projection the centres of the texels it reads
+// reach, and how far the point is moved along its normal before the comparison, both in texels
+// of the map at the point's distance. Their sum is the footprint, in texels, within which a
+// shadow's edge is not where the engine has it. The 4 x 4 texels read lie within 2 texels of the
+// projection along each of the map's axes, a square: an edge at an angle to the axes is reached
+// from as far as its corners, 2 sqrt(2) texels (Euclidean). A footprint of 2 + 0.5 texels let an
+// edge 45 degrees to the axes leak up to 0.6% of the light past it (M2-26's physics review).
+inline constexpr double shadow_filter_reach_texels = 2.0 * std::numbers::sqrt2;
 inline constexpr double shadow_normal_offset_texels = 0.5;
 inline constexpr double shadow_footprint_texels =
-    shadow_filter_radius_texels + shadow_normal_offset_texels;
+    shadow_filter_reach_texels + shadow_normal_offset_texels;
 
 // How the atlas is divided: columns x columns tiles of tile_texels, the lights' maps in their
 // order, row by row from the top left.
@@ -143,10 +148,11 @@ class ShadowAtlas {
     [[nodiscard]] const ShadowLayout& layout() const { return layout_; }
     [[nodiscard]] std::size_t light_count() const { return lights_.size(); }
 
-    // The lights again, as many as before, with the shadow fields the constructor gave them: a
-    // light whose position, axes or shadow fields differ from the last ones given has its map
-    // marked out of date. Its intensity and colour do not change its shadows. Throws
-    // std::invalid_argument for another number of lights.
+    // The lights again, as many as before: a light whose position or axes differ from the last
+    // ones given has its map marked out of date. Its intensity and colour do not change its
+    // shadows. Each light's shadow fields must be those assign_shadow_maps gives it for its tile
+    // of this atlas's layout, which the lighting pass reads its map with. Throws
+    // std::invalid_argument for another number of lights or other shadow fields, changing nothing.
     void set_lights(std::span<const LightData> lights);
 
     // The scene whose surfaces cast the shadows. A light's map is marked out of date when the
@@ -158,6 +164,10 @@ class ShadowAtlas {
 
     // Whether light k's map is out of date: it will be rendered by the next record().
     [[nodiscard]] bool out_of_date(std::size_t light) const { return out_of_date_.at(light); }
+
+    // Whether recorded commands have moved the atlas out of VK_IMAGE_LAYOUT_UNDEFINED: false
+    // until the first record(), and again after invalidate().
+    [[nodiscard]] bool initialised() const { return initialised_; }
 
     // Records the rendering of every out-of-date map into a command buffer that is recording,
     // outside any rendering, and marks them up to date; returns how many it rendered. Maps that

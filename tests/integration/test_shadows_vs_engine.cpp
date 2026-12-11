@@ -157,10 +157,13 @@ bool sees_on_painting(const engine::Scene& scene, const world::World& w,
 
 // Whether a point of the chart's face lies within shadow_footprint_m of a shadow's edge, as the
 // engine has the edge: for some light, the engine's visibility (engine::light_visible) at the
-// point differs from its visibility somewhere on two rings round it in the face's plane, at the
-// footprint and at half of it, 16 points each. The filter moves an edge by at most the footprint
-// (shadows.hpp), so a point whose rings all agree with it is lit, or shadowed, alike in both. A
-// light behind the face or along it (an infinite footprint) lights the point in neither.
+// point differs from its visibility somewhere in the disc of that radius round it in the face's
+// plane, sampled at the points of a 9 x 9 grid a quarter of the radius apart that lie in the
+// disc. The filter moves an edge by at most the footprint (shadows.hpp), so a point whose disc
+// agrees with it is lit, or shadowed, alike in both. A shadow, or a gap between shadows,
+// narrower than a quarter of the footprint (2 mm on the chart) could slip between the samples;
+// the skeleton has none. A light behind the face or along it (an infinite footprint) lights the
+// point in neither.
 bool near_shadow_edge(const engine::Scene& scene, const world::World& w,
                       const ShadowedLights& shadowed, dvec3 point_m) {
     const world::Exhibit& chart = w.exhibits.front();
@@ -172,11 +175,14 @@ bool near_shadow_edge(const engine::Scene& scene, const world::World& w,
             continue;
         }
         const bool centre = engine::light_visible(scene, point_m, chart.face_normal, light_m);
-        for (const double radius : {footprint, 0.5 * footprint}) {
-            for (int k = 0; k < 16; ++k) {
-                const double a = 2.0 * std::numbers::pi * k / 16.0;
-                const dvec3 q =
-                    point_m + radius * (std::cos(a) * chart.face_u + std::sin(a) * chart.face_v);
+        for (int a = -4; a <= 4; ++a) {
+            for (int b = -4; b <= 4; ++b) {
+                if (a * a + b * b > 16 || (a == 0 && b == 0)) {
+                    continue;
+                }
+                const dvec3 q = point_m + 0.25 * footprint *
+                                              (static_cast<double>(a) * chart.face_u +
+                                               static_cast<double>(b) * chart.face_v);
                 if (engine::light_visible(scene, q, chart.face_normal, light_m) != centre) {
                     return true;
                 }
@@ -200,7 +206,7 @@ TEST_CASE("shadows vs engine: over the 5 x 5 grid on the skeleton's chart, the S
     // Criterion 3. Cells within shadow_footprint_m of the frame's shadow edge are excluded, the
     // rule the pull request adds to ADR 0002; the rest must agree to 2%. By the skeleton's
     // geometry (test_skeleton_work_lux.cpp) no grid point is shadowed, and the top row lies some
-    // 3 cm below the frame's shadow edge, several footprints (about 8 mm there), so all 25 are
+    // 3 cm below the frame's shadow edge, three footprints (about 1 cm there), so all 25 are
     // expected to be compared; at least 20 must be.
     const world::World w = skeleton_world();
     const world::Exhibit& chart = w.exhibits.front();
@@ -250,7 +256,9 @@ TEST_CASE("shadows vs engine: across the frame's shadow on the skeleton's chart,
           "[integration][gpu][accuracy]") {
     // The grid stays clear of the frame's shadow, so this compares the shadow itself, by the same
     // rule: points every 5 mm up three vertical lines of the face (u = -0.2, 0 and 0.2 m), from
-    // 0.300 m above the centre to 0.445 m, just inside the sight opening's top (0.455 m). The top
+    // 0.300 m above the centre to 0.445 m, just inside the sight opening's top (0.455 m), each line
+    // a third of the step higher than the one before, so that together they cross the shadow's
+    // edge every 1.7 mm, less than the footprint (about 1 cm there). The top
     // rail of the frame shadows the work's top from about 0.39 m up (the spot is 1.06 m out from
     // the face and 2 m above the chart's centre, the rail a few centimetres in front of the
     // face). Points the viewpoint does not see on the painting (under the rail, as seen from
@@ -272,9 +280,11 @@ TEST_CASE("shadows vs engine: across the frame's shadow on the skeleton's chart,
     int shadowed_points = 0;
     int excluded = 0;
     int unseen = 0;
-    for (const double u : {-0.2, 0.0, 0.2}) {
+    const std::array<double, 3> lines{-0.2, 0.0, 0.2};
+    for (std::size_t line = 0; line < lines.size(); ++line) {
+        const double u = lines[line];
         for (int step = 0; step <= 29; ++step) {
-            const double v = 0.300 + 0.005 * step;
+            const double v = 0.300 + 0.005 * (step + static_cast<double>(line) / 3.0);
             const dvec3 point = chart.face_point({u, v});
             INFO("point (" << u << ", " << v << ") on the face");
             if (!sees_on_painting(engine_scene, w, viewpoint, point)) {

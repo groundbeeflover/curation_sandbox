@@ -77,12 +77,17 @@ the Standard tier, and its ray tracing speeds up bakes and the GPU path tracer.
 edge's filter footprint, and grid points there are excluded from that check. The engine's
 fixtures are points, so its shadow edges are sharp; the tier's shadow maps blur an edge with
 percentage-closer filtering, by design. The footprint on a surface is the shadow map's texel size
-at the point, times the filter's radius in texels, over the cosine of the angle between the
+at the point, times the filter's reach in texels, over the cosine of the angle between the
 surface's normal and the direction to the light: `shadow_footprint_m` in
-`libs/gpu/include/cs/gpu/shadows.hpp`, whose radius of 2.5 texels is the filter's 2 plus the half
-texel the point is moved along its normal before the comparison. A grid point is excluded when the
-engine's visibility of the light is not the same everywhere within that radius of it. Everywhere
-else, in light and in full shadow, the 2% holds.
+`libs/gpu/include/cs/gpu/shadows.hpp`. Its reach of 2√2 + 0.5 ≈ 3.33 texels is the Euclidean
+reach of the 4 × 4 taps the filter reads (within 2 texels of the point's projection along each
+of the map's axes, so 2√2 towards a corner, which an edge at an angle to the axes meets), plus the
+half texel the point is moved along its normal before the comparison. A grid point is excluded
+when the engine's visibility of the light is not the same everywhere within that radius of it.
+The tier's shadows reach only 75° from a light's axis (`max_shadow_half_angle_rad`): beyond it
+the tier casts no shadow and the engine does, so points lit from further off a light's axis are
+not compared for shadows (no fixture yet is that wide; the skeleton's spot ends at 18.75°).
+Everywhere else, in light and in full shadow, the 2% holds.
 
 Published context: CIE 171's measured test rooms carry about ±13% measurement uncertainty, and
 DIALux evo reports within 1% on point-source cases. Our tolerances are tighter than what users

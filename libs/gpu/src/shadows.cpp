@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -33,9 +34,11 @@ constexpr const char* who = "ShadowAtlas";
 // The smallest half-angle a map looks: a light lit only on its axis still gets a frustum.
 constexpr double min_shadow_half_angle_rad = 1e-3;
 
-// Texels kept between a lit point's projection and its tile's edge: the filter's reach (the
-// texels floor(f) - 1 to floor(f) + 2, at most 2.5 texels from the projection), and one more.
-constexpr double tile_margin_texels = shadow_filter_radius_texels + 1.0;
+// Texels kept between a lit point's projection and its tile's edge, along each axis: the texels
+// the filter reads (floor(f) - 1 to floor(f) + 2, whose far edges are at most 2.5 texels from the
+// projection), and half a texel more.
+constexpr double tile_margin_texels = 3.0;
+static_assert(tile_margin_texels >= shadow_filter_reach_texels / std::numbers::sqrt2 + 0.5);
 
 constexpr VkImageUsageFlags atlas_usage =
     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -327,6 +330,18 @@ void ShadowAtlas::set_lights(std::span<const LightData> lights) {
     if (lights.size() != lights_.size())
         throw std::invalid_argument("ShadowAtlas::set_lights: " + std::to_string(lights.size()) +
                                     " lights for an atlas of " + std::to_string(lights_.size()));
+    // Each light's fields as its tile has them: a light given others would be drawn in one place
+    // of the atlas and read from another.
+    std::vector<LightData> assigned(lights.begin(), lights.end());
+    assign_shadow_maps(assigned, layout_);
+    for (std::size_t k = 0; k < lights.size(); ++k) {
+        if (lights[k].shadow_scale != assigned[k].shadow_scale ||
+            lights[k].shadow_centre != assigned[k].shadow_centre ||
+            lights[k].shadow_extent != assigned[k].shadow_extent)
+            throw std::invalid_argument(
+                "ShadowAtlas::set_lights: light " + std::to_string(k) +
+                " has shadow fields other than assign_shadow_maps gives its tile");
+    }
     for (std::size_t k = 0; k < lights.size(); ++k) {
         if (casts_alike(lights[k], lights_[k])) {
             lights_[k] = lights[k];
