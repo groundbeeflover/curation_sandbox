@@ -405,3 +405,41 @@ TEMPLATE_TEST_CASE("pbr_neutral takes negative and NaN channels as 0", "[core][c
     CHECK(cs::pbr_neutral(V(nan, 0.5, 2.0)) == cs::pbr_neutral(V(0, 0.5, 2.0)));
     CHECK(cs::pbr_neutral(V(-1, -1, -1)) == V(0));
 }
+
+TEMPLATE_TEST_CASE("pbr_neutral takes a +inf channel as the largest finite value and shows white",
+                   "[core][colour][accuracy]", float, double) {
+    using T = TestType;
+    using V = glm::vec<3, T>;
+    const T inf = std::numeric_limits<T>::infinity();
+    const T largest = std::numeric_limits<T>::max();
+    // The analytic limit as the peak p grows: new_peak = 1 - d^2 / (p + d - 0.76) tends to 1, and
+    // the desaturation weight g = 1 - 1 / (0.15 (p - new_peak) + 1) tends to 1, so the result,
+    // mix(colour * new_peak / p, new_peak, g), tends to white whatever the other channels are.
+    // 1e-6 is the acceptance criterion's tolerance: at the largest finite value 1 - g and
+    // d^2 / p are far below an ulp of 1, so the result is 1 to the last bit in float and double.
+    const auto check_white = [](const V& out) {
+        INFO("out (" << out.r << ", " << out.g << ", " << out.b << ")");
+        CHECK(std::isfinite(out.r));
+        CHECK(std::isfinite(out.g));
+        CHECK(std::isfinite(out.b));
+        CHECK_THAT(out.r, WithinAbs(1.0, 1e-6));
+        CHECK_THAT(out.g, WithinAbs(1.0, 1e-6));
+        CHECK_THAT(out.b, WithinAbs(1.0, 1e-6));
+    };
+    for (const V input : {V(inf, inf, inf), V(inf, 0.5, 0.2), V(0.2, 0.5, inf), V(0, inf, 0),
+                          V(inf, -inf, 0.2), V(inf, std::numeric_limits<T>::quiet_NaN(), 0.2)}) {
+        INFO("input (" << input.r << ", " << input.g << ", " << input.b << ")");
+        check_white(cs::pbr_neutral(input));
+        // The bit-exact claim above: g rounds to 1, so the result is new_peak, which rounds to 1.
+        CHECK(cs::pbr_neutral(input) == V(1));
+    }
+    // The limit of (x, 0.5, 0.2) as x grows: finite inputs on the way there lie about
+    // 1 / (0.15 x) from white (7e-6 at 1e6), within 1e-6 from 1e7 on, and +inf is exactly the
+    // largest finite value. Exact equality: same arithmetic.
+    for (const T x : {T(1e7), T(1e12), T(1e30), largest}) {
+        INFO("x " << x);
+        check_white(cs::pbr_neutral(V(x, 0.5, 0.2)));
+    }
+    CHECK(cs::pbr_neutral(V(inf, 0.5, 0.2)) == cs::pbr_neutral(V(largest, 0.5, 0.2)));
+    CHECK(cs::pbr_neutral(V(inf, inf, inf)) == cs::pbr_neutral(V(largest)));
+}
