@@ -385,7 +385,8 @@ class LuxPanel : public QWidget {
         }
         QStringList lines;
         if (result.works.empty() && result.problems.empty()) {
-            lines << MainWindow::tr("No works hung yet: Works > Add painting…");
+            lines << MainWindow::tr(
+                "No works hung yet: Works > Add painting… or Add sample painting");
         } else if (result.unlit == Unlit::no_luminaire) {
             lines << MainWindow::tr("No light in the room yet: Lights > Add spot");
         } else if (result.unlit == Unlit::none_on) {

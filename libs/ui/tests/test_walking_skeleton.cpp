@@ -55,7 +55,6 @@
 #include <QAction>
 #include <QApplication>
 #include <QCursor>
-#include <QDialog>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
@@ -67,13 +66,11 @@
 #include <QMetaType>
 #include <QPoint>
 #include <QPointF>
-#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
 #include <QStatusBar>
 #include <QString>
 #include <QTest>
-#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVariant>
@@ -91,7 +88,6 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -113,11 +109,10 @@ namespace fs = std::filesystem;
 
 // ---- Waiting ---------------------------------------------------------------------------------
 
-// How long a dialog or message box may take to appear and be answered, and how long the lux panel
-// may take to be up to date before a test stops waiting. Generous, for lavapipe and the
-// sanitizers of the debug build; qWaitFor returns as soon as the condition holds, so the bound
-// costs only when a test fails. The 1 s of the issue is checked separately, by the clock.
-constexpr int modal_timeout_ms = 20000;
+// How long the lux panel may take to be up to date before a test stops waiting (a modal's is
+// ui_test.hpp's). Generous, for lavapipe and the sanitizers of the debug build; qWaitFor returns as
+// soon as the condition holds, so the bound costs only when a test fails. The 1 s of the issue is
+// checked separately, by the clock.
 constexpr int lux_timeout_ms = 60000;
 // How long a frame may take beyond the viewport's settling (as test_document_changes.cpp).
 constexpr int frame_margin_ms = 15000;
@@ -165,173 +160,10 @@ QString qstring(const fs::path& path) {
 
 // ---- Modal dialogs and message boxes ---------------------------------------------------------
 
-// A modal widget as it was when it was answered.
-struct SeenModal {
-    std::string class_name;
-    std::string object_name;
-    bool message_box = false;
-    std::string text;        // a message box's text and informative text
-    bool unexpected = false; // beyond the answers given: rejected unread
-};
-
-std::string describe(const SeenModal& seen) {
-    return seen.class_name + " \"" + seen.object_name + "\"" +
-           (seen.message_box ? " saying \"" + seen.text + "\"" : std::string()) +
-           (seen.unexpected ? " (unexpected)" : "");
-}
-
-SeenModal describe_modal(QWidget& modal) {
-    SeenModal seen;
-    seen.class_name = modal.metaObject()->className();
-    seen.object_name = modal.objectName().toStdString();
-    if (const auto* box = qobject_cast<QMessageBox*>(&modal)) {
-        seen.message_box = true;
-        seen.text = (box->text() + box->informativeText()).toStdString();
-    }
-    return seen;
-}
-
-void close_modal(QWidget& modal, bool accept) {
-    if (auto* dialog = qobject_cast<QDialog*>(&modal)) {
-        if (accept) {
-            dialog->accept();
-        } else {
-            dialog->reject();
-        }
-    } else {
-        modal.close();
-    }
-}
-
-// Reads what a test needs from a modal widget and fills it in; returns true to accept it, false to
-// reject it. Never asserts: it runs inside the modal's event loop.
-using Answer = std::function<bool(QWidget& modal)>;
-
-// Answers the modal widgets that open while it lives, in order: the first with answers[0], the
-// next with answers[1], and any beyond them by rejecting it, marked unexpected, so that a test
-// never hangs on a modal it did not expect. A timer polls QApplication::activeModalWidget(), so
-// it answers a dialog run by exec() (inside trigger()) and one opened by open() (in finish()).
-// The modal is accepted or rejected from a queued call, after the answer has returned, so that a
-// message box the dialog's accept() opens is answered in turn.
-class ModalAnswerer {
-  public:
-    explicit ModalAnswerer(std::vector<Answer> answers = {}) : state_(std::make_shared<State>()) {
-        state_->answers = std::move(answers);
-        timer_.setInterval(5);
-        QObject::connect(&timer_, &QTimer::timeout, [state = state_] { poll(state); });
-        timer_.start();
-    }
-    ~ModalAnswerer() {
-        timer_.stop();
-        close_open_modals();
-    }
-    ModalAnswerer(const ModalAnswerer&) = delete;
-    ModalAnswerer& operator=(const ModalAnswerer&) = delete;
-    ModalAnswerer(ModalAnswerer&&) = delete;
-    ModalAnswerer& operator=(ModalAnswerer&&) = delete;
-
-    // Waits until every answer has been given and no modal is open; then stops answering, and
-    // rejects any modal still open. True when every answer was given and none had to be closed.
-    bool finish(int timeout_ms = modal_timeout_ms) {
-        const bool answered = QTest::qWaitFor(
-            [this] {
-                return state_->used >= state_->answers.size() &&
-                       QApplication::activeModalWidget() == nullptr;
-            },
-            timeout_ms);
-        timer_.stop();
-        const bool left_open = close_open_modals();
-        return answered && !left_open;
-    }
-
-    [[nodiscard]] const std::vector<SeenModal>& seen() const { return state_->seen; }
-
-    [[nodiscard]] std::size_t unexpected() const {
-        return static_cast<std::size_t>(
-            std::count_if(state_->seen.begin(), state_->seen.end(),
-                          [](const SeenModal& s) { return s.unexpected; }));
-    }
-
-    // The first message box answered, if any.
-    [[nodiscard]] std::optional<SeenModal> message_box() const {
-        const auto it = std::find_if(state_->seen.begin(), state_->seen.end(),
-                                     [](const SeenModal& s) { return s.message_box; });
-        return it == state_->seen.end() ? std::nullopt : std::optional<SeenModal>(*it);
-    }
-
-    [[nodiscard]] std::string log() const {
-        std::string text;
-        for (const SeenModal& seen : state_->seen) {
-            text += describe(seen) + "\n";
-        }
-        return text.empty() ? "(no modal)" : text;
-    }
-
-  private:
-    struct State {
-        std::vector<Answer> answers;
-        std::size_t used = 0;
-        std::vector<SeenModal> seen;
-        std::vector<QPointer<QWidget>> closing; // answered, their close queued
-    };
-
-    static void poll(const std::shared_ptr<State>& state) {
-        QWidget* modal = QApplication::activeModalWidget();
-        if (modal == nullptr || !modal->isVisible()) {
-            return;
-        }
-        for (const QPointer<QWidget>& closing : state->closing) {
-            if (closing == modal) {
-                return;
-            }
-        }
-        SeenModal seen = describe_modal(*modal);
-        bool accept = false;
-        if (state->used < state->answers.size()) {
-            accept = state->answers[state->used](*modal);
-        } else {
-            seen.unexpected = true;
-        }
-        ++state->used;
-        state->seen.push_back(std::move(seen));
-        state->closing.emplace_back(modal);
-        const QPointer<QWidget> target(modal);
-        QTimer::singleShot(0, modal, [state, target, accept] {
-            if (target.isNull()) {
-                return;
-            }
-            std::erase_if(state->closing,
-                          [&](const QPointer<QWidget>& widget) { return widget == target; });
-            close_modal(*target, accept);
-        });
-    }
-
-    // Rejects every modal still open, recording each as unexpected. True when there was one.
-    bool close_open_modals() {
-        bool any = false;
-        for (int i = 0; i < 16; ++i) {
-            QWidget* modal = QApplication::activeModalWidget();
-            if (modal == nullptr) {
-                break;
-            }
-            any = true;
-            SeenModal seen = describe_modal(*modal);
-            seen.unexpected = true;
-            state_->seen.push_back(std::move(seen));
-            close_modal(*modal, false);
-            QApplication::processEvents();
-        }
-        return any;
-    }
-
-    std::shared_ptr<State> state_;
-    QTimer timer_;
-};
-
-// Accepts a message box (or any modal) as it is.
-Answer accept_as_is() {
-    return [](QWidget&) { return true; };
-}
+using cs::ui::test::accept_as_is;
+using cs::ui::test::Answer;
+using cs::ui::test::ModalAnswerer;
+using cs::ui::test::SeenModal;
 
 // What New room's dialog showed.
 struct NewRoomDialog {
@@ -1082,6 +914,25 @@ TEST_CASE("Walking skeleton: Add spot lights the painting just added, even when 
     REQUIRE(luminaires.size() == 1);
     CHECK(document.find_entity(luminaires.front())->luminaire->aim ==
           doc::Aim{doc::AimAtEntity{second_exhibit}});
+}
+
+// M1-52 (#202): "The lux panel's empty state and New room's status message name Works > Add sample
+// painting as well as Add painting...".
+TEST_CASE("Walking skeleton: the lux panel's empty state and New room's status message name Add "
+          "painting... and Add sample painting",
+          "[ui]") {
+    std::unique_ptr<MainWindow> window = app_window();
+    const LuxPanel panel = lux_panel(*window);
+    REQUIRE(wait_for_lux(panel));
+    CHECK(panel.status->text().toStdString() ==
+          "No works hung yet: Works > Add painting… or Add sample painting");
+
+    build_room(*window);
+    const QString message = window->statusBar()->currentMessage();
+    INFO("status bar: " << message.toStdString());
+    CHECK(message.startsWith(QStringLiteral("Room built, ")));
+    CHECK(message.endsWith(
+        QStringLiteral("Works > Add painting… or Add sample painting, then Lights > Add spot")));
 }
 
 // ==== The lux panel ===========================================================================

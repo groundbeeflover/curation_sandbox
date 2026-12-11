@@ -5,16 +5,17 @@
 // window, so that one undo takes it back. A command that cannot be done says why in a message box
 // and changes nothing.
 //
-// Selection arrives with M2-14, so Add spot lights the painting added last: the exhibit with the
-// greatest id, since ids sort in the order they were made (doc/uuid.hpp). That holds whoever added
-// it, and after undo, redo and Open.
+// Selection arrives with M2-14, so Add spot lights the painting hung last in this run, by any
+// command (painting_to_light).
 
 #include "features/feature.hpp"
+#include "message_box.hpp"
 #include "viewport/viewport.hpp"
 
 #include <cs/assets/project_assets.hpp>
 #include <cs/doc/components.hpp>
 #include <cs/doc/document.hpp>
+#include <cs/doc/transaction.hpp>
 #include <cs/doc/uuid.hpp>
 #include <cs/doc/work.hpp>
 #include <cs/editor/camera_controller.hpp>
@@ -38,7 +39,6 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QSize>
 #include <QStandardPaths>
@@ -74,22 +74,6 @@ constexpr double default_painting_height_cm = 92.0;
 constexpr double facing_distance_from_far_wall_m = 0.5;
 // How long the status bar says what a command did.
 constexpr int passing_message_ms = 10000;
-
-// A message box that shows its text as written. Titles come from project files and names from
-// the file system, which are hostile (CLAUDE.md); Qt would read markup in them as rich text, which
-// loads <img> sources (on Windows from network shares) and opens links.
-QMessageBox::StandardButton ask(MainWindow& window, QMessageBox::Icon icon, const QString& title,
-                                const QString& text, QMessageBox::StandardButtons buttons,
-                                QMessageBox::StandardButton default_button) {
-    QMessageBox box(icon, title, text, buttons, &window);
-    box.setTextFormat(Qt::PlainText);
-    box.setDefaultButton(default_button);
-    return static_cast<QMessageBox::StandardButton>(box.exec());
-}
-
-void warn(MainWindow& window, const QString& title, const QString& text) {
-    ask(window, QMessageBox::Warning, title, text, QMessageBox::Ok, QMessageBox::Ok);
-}
 
 // What a command did, in the status bar: the viewport may not show it (a room stays dark until a
 // light is added).
@@ -209,7 +193,7 @@ void new_room(MainWindow& window) {
     tell(window,
          MainWindow::tr("Room built, %1 × %2 m and %3 m high, with walls A to D; you face "
                         "wall A. It stays dark until a light is added: Works > Add "
-                        "painting…, then Lights > Add spot")
+                        "painting… or Add sample painting, then Lights > Add spot")
              .arg(locale.toString(size->width_m, 'f', 2), locale.toString(size->depth_m, 'f', 2),
                   locale.toString(size->height_m, 'f', 2)));
 }
@@ -298,18 +282,17 @@ std::optional<PaintingChoice> ask_painting(MainWindow& window) {
     return PaintingChoice{file->text().trimmed(), width->value() / 100.0, height->value() / 100.0};
 }
 
-// Returns the exhibit it hung, or none.
-std::optional<doc::Uuid> add_painting(MainWindow& window) {
+void add_painting(MainWindow& window) {
     // Asked first, so that the curator does not pick a photograph for nothing.
     if (!editor::find_wall_labelled(window.document(), editor::default_wall_label)) {
         warn(window, MainWindow::tr("Cannot add a painting"),
              MainWindow::tr("A painting hangs on wall A, and this project has no wall labelled A. "
                             "Make a room first: Room > New room."));
-        return std::nullopt;
+        return;
     }
     const std::optional<PaintingChoice> choice = ask_painting(window);
     if (!choice) {
-        return std::nullopt;
+        return;
     }
     const QString cannot_add = MainWindow::tr("Cannot add the painting");
     const QFileInfo info(choice->file);
@@ -321,7 +304,7 @@ std::optional<doc::Uuid> add_painting(MainWindow& window) {
              MainWindow::tr("“%1” is not a PNG or JPEG photograph, the kinds the app reads. Save "
                             "it as PNG or JPEG and try again.")
                  .arg(info.fileName()));
-        return std::nullopt;
+        return;
     }
     // From Qt's text, not std::filesystem::path::u8string(), which throws for a name that is not
     // valid UTF-16 (Windows allows one); toUtf8() never throws, and title_from_file_name and
@@ -336,7 +319,7 @@ std::optional<doc::Uuid> add_painting(MainWindow& window) {
             window.document(), window.ids(), stand_in, choice->width_m, choice->height_m, title);
     } catch (const std::exception& error) {
         warn(window, cannot_add, message_of(error));
-        return std::nullopt;
+        return;
     }
     assets::AssetName asset;
     try {
@@ -348,12 +331,12 @@ std::optional<doc::Uuid> add_painting(MainWindow& window) {
         warn(window, cannot_add,
              MainWindow::tr("“%1” cannot be shown as a painting: %2")
                  .arg(info.fileName(), message_of(error)));
-        return std::nullopt;
+        return;
     } catch (const std::exception& error) {
         warn(window, cannot_add,
              MainWindow::tr("“%1” cannot be read or stored in the project: %2")
                  .arg(info.fileName(), message_of(error)));
-        return std::nullopt;
+        return;
     }
     try {
         editor::AddedWork added = editor::add_work_in_row(
@@ -368,19 +351,18 @@ std::optional<doc::Uuid> add_painting(MainWindow& window) {
         }
         tell(window,
              MainWindow::tr("%1 hangs on wall A. Lights > Add spot lights it").arg(quoted(title)));
-        return added.exhibit;
     } catch (const std::exception& error) {
         warn(window, cannot_add, message_of(error));
-        return std::nullopt;
     }
 }
 
 // ---- Lights > Add spot -----------------------------------------------------------------------
 
-// The painting Add spot lights: the one Add painting hung last in this project, while it is still
-// there; else (after undoing it, or in a project just opened) the exhibit with the greatest id. Ids
-// grow only within one window's run: an opened project may hold greater ones, made on a machine
-// whose clock was ahead. Selection replaces this (M2-14).
+// The painting Add spot lights: the exhibit hung last in this project, by any command (Add
+// painting, a sample, a redo), while it is still there; else (after undoing its hang, or in a
+// project just opened) the exhibit with the greatest id, since ids sort in the order they were made
+// (doc/uuid.hpp). Ids grow only within one window's run: an opened project may hold greater ones,
+// made on a machine whose clock was ahead, hence hung_last. Selection replaces this (M2-14).
 std::optional<doc::Uuid> painting_to_light(const doc::Document& document,
                                            const std::optional<doc::Uuid>& hung_last) {
     if (hung_last) {
@@ -418,11 +400,10 @@ void add_spot(MainWindow& window, const std::optional<doc::Uuid>& hung_last) {
     const QString painting = quoted(work != nullptr ? work->title : std::string());
     // A second spot goes exactly where the first is, doubling the light: asked, Cancel first.
     if (lit(document, *exhibit) &&
-        ask(window, QMessageBox::Question, MainWindow::tr("Add spot"),
-            MainWindow::tr("A spot lights %1 already. Add a second one in the same place, which "
-                           "doubles the light on it?")
-                .arg(painting),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+        !ask_yes_or_cancel(window, MainWindow::tr("Add spot"),
+                           MainWindow::tr("A spot lights %1 already. Add a second one in the same "
+                                          "place, which doubles the light on it?")
+                               .arg(painting))) {
         return;
     }
     try {
@@ -444,24 +425,38 @@ void register_skeleton_commands(MainWindow& window) {
     QAction* new_room_item = window.add_menu_item(room_menu, 0, MainWindow::tr("&New room…"));
     QObject::connect(new_room_item, &QAction::triggered, &window, [&window] { new_room(window); });
 
-    // The exhibit Add painting hung last, for Add spot (painting_to_light checks it is still
-    // there).
-    auto hung_last = std::make_shared<std::optional<doc::Uuid>>();
-
     QMenu* works_menu = window.add_menu(MainWindow::tr("&Works"), works_menu_order);
     QAction* add_painting_item =
         window.add_menu_item(works_menu, 0, MainWindow::tr("Add &painting…"));
-    QObject::connect(add_painting_item, &QAction::triggered, &window, [&window, hung_last] {
-        if (const std::optional<doc::Uuid> exhibit = add_painting(window)) {
-            *hung_last = exhibit;
-        }
-    });
+    QObject::connect(add_painting_item, &QAction::triggered, &window,
+                     [&window] { add_painting(window); });
 
     QMenu* lights_menu = window.add_menu(MainWindow::tr("&Lights"), lights_menu_order);
     QAction* add_spot_item = window.add_menu_item(lights_menu, 0, MainWindow::tr("Add &spot"));
     add_spot_item->setStatusTip(
         MainWindow::tr("Puts a spot on a ceiling track and aims it at the painting added last, "
                        "30° from vertical (the Canadian Conservation Institute's rule)"));
+    // The exhibit hung last in this run, for Add spot (painting_to_light checks it is still
+    // there): whichever change added it, Add painting, Works > Add sample painting (another
+    // feature) or a redo; the greatest when one change adds several, as ids grow within a run.
+    auto hung_last = std::make_shared<std::optional<doc::Uuid>>();
+    QObject::connect(&window, &MainWindow::document_changed, add_spot_item,
+                     [hung_last](const doc::ChangeList& changes) {
+                         for (const doc::ComponentChange& change : changes.components) {
+                             if (change.component == doc::ComponentKind::exhibit &&
+                                 change.kind == doc::ChangeKind::added) {
+                                 *hung_last = change.entity; // sorted by id
+                             }
+                         }
+                     });
+    // New and Open start a history with nothing to undo or redo: nothing is hung yet in the
+    // project, and Add spot falls back to the greatest id. Save keeps the history, and what was
+    // hung last with it.
+    QObject::connect(&window, &MainWindow::project_changed, add_spot_item, [&window, hung_last] {
+        if (!window.history().can_undo() && !window.history().can_redo()) {
+            hung_last->reset();
+        }
+    });
     QObject::connect(add_spot_item, &QAction::triggered, &window,
                      [&window, hung_last] { add_spot(window, *hung_last); });
 
