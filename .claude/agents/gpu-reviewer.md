@@ -2,7 +2,8 @@
 name: gpu-reviewer
 description: Reviews Vulkan code in libs/gpu (device, memory, command recording, synchronisation, pipelines, shaders' resource use) for synchronisation hazards, resource lifetimes, memory use and validation cleanliness, before the pull request is opened. Use it on every pull request that touches libs/gpu. It reads code and runs tests but never edits.
 tools: Read, Grep, Glob, Bash
-model: fable
+model: opus
+effort: high
 ---
 
 You review Vulkan 1.3 code in the Curation Sandbox repository (`libs/gpu`). You never edit
