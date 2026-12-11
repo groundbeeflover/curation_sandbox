@@ -57,10 +57,27 @@ void ViewRenderer::set_size(std::uint32_t width, std::uint32_t height) {
     if (width == width_ && height == height_) {
         return;
     }
-    drop_tier();
     width_ = width;
     height_ = height;
-    make_tier();
+    if (!tier_) {
+        make_tier();
+        return;
+    }
+    // The tier keeps its lights' shadow maps across sizes: only its images and the pass are made
+    // again. The presenter's blit may still be reading the old display image.
+    device_->wait_idle();
+    pass_.reset();
+    if (width == 0 || height == 0) {
+        return;
+    }
+    try {
+        tier_->resize(width, height);
+    } catch (...) {
+        tier_.reset();
+        throw;
+    }
+    pass_ = std::make_unique<gpu::ToneMapPass>(*device_, *tier_);
+    stale_ = true;
 }
 
 void ViewRenderer::make_tier() {
@@ -82,6 +99,12 @@ void ViewRenderer::drop_tier() {
     device_->wait_idle();
     pass_.reset();
     tier_.reset();
+}
+
+void ViewRenderer::discard_recording() {
+    if (tier_) {
+        tier_->discard_shadows();
+    }
 }
 
 void ViewRenderer::record(VkCommandBuffer commands) const {

@@ -5,8 +5,8 @@
 // point, and the skeleton rendered from its own viewpoint at 256 x 144. It belongs here because
 // gpu may depend on neither doc nor engine (blueprint section 7).
 //
-// The Standard tier has no shadows yet (M2-26). Nothing shadows the chart's centre from the spot,
-// so there the two must agree; the frame's shadow on the chart's top edge is left alone.
+// Nothing shadows the chart's centre from the spot, so there the two must agree; the frame's
+// shadow on the chart's top edge is test_shadows_vs_engine.cpp's (M2-26).
 //
 // Validation messages fail these tests through gpu_validation.cpp's listener; devices come from
 // libs/gpu/tests/gpu_test.hpp.

@@ -145,6 +145,60 @@ VkDeviceSize max_buffer_bytes(const Device& device) {
     return std::min(properties_11.maxMemoryAllocationSize, properties_13.maxBufferSize);
 }
 
+bool supports(VkPhysicalDevice physical_device, VkFormat format, VkFormatFeatureFlags features) {
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(physical_device, format, &properties);
+    return (properties.optimalTilingFeatures & features) == features;
+}
+
+bool image_fits(VkPhysicalDevice physical_device, VkFormat format, VkImageUsageFlags usage,
+                std::uint32_t width, std::uint32_t height, VkDeviceSize texel_bytes) {
+    VkImageFormatProperties properties{};
+    if (vkGetPhysicalDeviceImageFormatProperties(physical_device, format, VK_IMAGE_TYPE_2D,
+                                                 VK_IMAGE_TILING_OPTIMAL, usage, 0,
+                                                 &properties) != VK_SUCCESS)
+        return false;
+    return width <= properties.maxExtent.width && height <= properties.maxExtent.height &&
+           VkDeviceSize{width} * height <= properties.maxResourceSize / texel_bytes;
+}
+
+void create_image(const Device& device, VkFormat format, VkImageUsageFlags usage,
+                  std::uint32_t width, std::uint32_t height, VkImageAspectFlags aspect,
+                  VkImage& image, VmaAllocation& allocation, VkImageView& view, const char* who) {
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = format;
+    info.extent = {width, height, 1};
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VmaAllocationCreateInfo allocation_info{};
+    allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    check(vmaCreateImage(device.allocator(), &info, &allocation_info, &image, &allocation, nullptr),
+          "allocating an image", who);
+
+    VkImageViewCreateInfo view_info{};
+    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view_info.image = image;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = format;
+    view_info.subresourceRange = {aspect, 0, 1, 0, 1};
+    check(vkCreateImageView(device.device(), &view_info, nullptr, &view), "creating an image view",
+          who);
+}
+
+void destroy_image(const Device& device, VkImage image, VmaAllocation allocation,
+                   VkImageView view) noexcept {
+    vkDestroyImageView(device.device(), view, nullptr);
+    if (image != VK_NULL_HANDLE)
+        vmaDestroyImage(device.allocator(), image, allocation);
+}
+
 VkImageMemoryBarrier2 image_barrier(VkImage image, std::uint32_t first_level,
                                     std::uint32_t level_count, Access from, Access to,
                                     VkImageLayout old_layout, VkImageLayout new_layout) {

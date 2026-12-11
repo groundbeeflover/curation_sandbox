@@ -186,11 +186,15 @@ nits before tone mapping. It has no noise, so its references are small and exact
 
 | Reference | Written by | Size |
 | --- | --- | --- |
-| `ref.lavapipe.exr` | The GPU workflow's release job (GCC 13.3): Mesa 26.2.6 with LLVM 18.1.3, as `gpu.yml` pins them | 43,031 bytes |
-| `ref.radv.exr` | The owner's Radeon 780M: Mesa 26.2.7 (Arch Linux), GCC 16.2, release | 42,995 bytes |
+| `ref.lavapipe.exr` | The owner's machine, lavapipe: Mesa 26.3.1 with LLVM 23.1 (Arch Linux), GCC 16.2, release | 41,828 bytes |
+| `ref.radv.exr` | The owner's Radeon 780M: Mesa 26.3.1 (Arch Linux), GCC 16.2, release | 41,794 bytes |
 
-The tier draws the same picture every time on one driver. Every render below matched its
-reference exactly, mean FLIP 0 and 0 nits: radv in release, twice, and in debug with sanitizers
+Both were written again by M2-26, whose shadow maps darken the chart's top edge, under the
+frame's top rail, and the wall below and to the right of the frame, as the engine does.
+
+The tier draws the same picture every time on one driver. With M2-26's references, debug
+(Clang, sanitizers, validation) and release (GCC) renders on both drivers match them exactly. At
+M1-29, every render below matched its reference exactly, mean FLIP 0 and 0 nits: radv in release, twice, and in debug with sanitizers
 and validation; lavapipe in CI's debug (Clang 18.1) and release (GCC 13.3) jobs, and on the
 owner's machine with Mesa 26.2.7 and LLVM 23.1, in release and debug. All three lavapipe
 candidates were the same file, byte for byte.
@@ -201,6 +205,7 @@ What the tolerances must allow and what they must catch, against the references:
 | --- | --- | --- |
 | The same driver, any build, run again | 0 | 0 |
 | lavapipe against the radv reference: a different driver altogether | 0.00103 | 0.0071 |
+| The same, with M2-26's shadows | 0.00110 | 0.0064 |
 | The spot's lumens 1% higher (both drivers alike) | 0.0085 | 0.060 |
 | 2% higher | 0.0141 | 0.120 |
 | 5% higher | 0.0274 | 0.300 |
@@ -213,11 +218,12 @@ Mesa upgrade that moves the picture by more than one driver differs from another
 looking at anyway.
 
 **Against the engine.** Milestone 1 asks the Standard tier to be within a mean FLIP of 0.08 of
-the engine's direct light from the same view (exit criterion 7; M2-26's shadows bring it to
-0.05). It is 0.072 on both drivers, against
+the engine's direct light from the same view (exit criterion 7), and M2-26 at most 0.05. With
+shadows it is 0.0488 on both drivers (lavapipe 0.04877, radv 0.04881), and was 0.072 without,
+against
 `cs-render tests/scenes/skeleton --tier path --direct-only --size 256x144 --spp 64 --seed 1`.
-Three differences make it, by measurement: replacing one at a time, until the two agree
-(radv; lavapipe gives the same numbers to three digits):
+Before M2-26, three differences made it, by measurement: replacing one at a time, until the two
+agree (radv; lavapipe gives the same numbers to three digits):
 
 | Step | Mean FLIP |
 | --- | --- |
@@ -230,7 +236,8 @@ The rest is at the spot's sharp cut-off, where a grid of 16 samples and the engi
 ones still disagree pixel by pixel. Where nothing differs by design the two agree: on the lit
 wall, the engine's luminance over the tier's has a median of 1.0000, and 90% of pixels lie
 within 1.7%. On the chart's patches the median is 1.000, with the patches' edges from 0.86 to
-1.13. The gap closes as the tier gains jittered frames (ADR 0002) and shadows (M2-26).
+1.13. With shadows, what is left is the spot's cut-off and the patches' edges: one sample per
+pixel against the engine's 64. It closes as the tier gains jittered frames (ADR 0002, M2-43).
 
 ## Checks of the runner
 

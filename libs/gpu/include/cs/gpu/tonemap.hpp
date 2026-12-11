@@ -23,9 +23,9 @@
 namespace cs::gpu {
 
 // Owns the display image, its pipeline and its descriptor set. It refers to the HDR image's view,
-// which must outlive it (StandardTier::hdr_view(): a size change means a new tier and a new pass).
-// Destroy it before its Device, and only once every submission of what record() recorded has
-// finished: it frees everything at once, without waiting.
+// which must outlive it (StandardTier::hdr_view(): a size change means a new pass, after
+// StandardTier::resize). Destroy it before its Device, and only once every submission of what
+// record() recorded has finished: it frees everything at once, without waiting.
 class ToneMapPass {
   public:
     // 8-bit sRGB, encoded by the hardware when the pass writes it.

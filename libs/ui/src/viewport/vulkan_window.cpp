@@ -164,34 +164,41 @@ bool VulkanWindow::draw(QImage* read_back) {
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer");
         try {
-            renderer.record(frame.commands);
-        } catch (...) {
-            // Recording may have stopped inside a rendering instance, where ending is invalid;
-            // the pool lets a command buffer be reset on its own.
-            vkResetCommandBuffer(frame.commands, 0);
-            throw;
-        }
-        check(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer");
+            try {
+                renderer.record(frame.commands);
+            } catch (...) {
+                // Recording may have stopped inside a rendering instance, where ending is invalid;
+                // the pool lets a command buffer be reset on its own.
+                vkResetCommandBuffer(frame.commands, 0);
+                throw;
+            }
+            check(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer");
 
-        check(vkResetFences(device, 1, &frame.done), "vkResetFences");
-        VkCommandBufferSubmitInfo command_info{};
-        command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        command_info.commandBuffer = frame.commands;
-        VkSubmitInfo2 submit{};
-        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-        submit.commandBufferInfoCount = 1;
-        submit.pCommandBufferInfos = &command_info;
-        const VkResult submitted = vkQueueSubmit2(device_->queue(), 1, &submit, frame.done);
-        if (submitted != VK_SUCCESS) {
-            // The fence was reset and nothing will signal it: make it again, signalled, so that
-            // the next frame does not wait a minute for it.
-            vkDestroyFence(device, frame.done, nullptr);
-            frame.done = VK_NULL_HANDLE;
-            VkFenceCreateInfo fence{};
-            fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-            fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-            check(vkCreateFence(device, &fence, nullptr, &frame.done), "vkCreateFence");
-            check(submitted, "vkQueueSubmit2");
+            check(vkResetFences(device, 1, &frame.done), "vkResetFences");
+            VkCommandBufferSubmitInfo command_info{};
+            command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+            command_info.commandBuffer = frame.commands;
+            VkSubmitInfo2 submit{};
+            submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+            submit.commandBufferInfoCount = 1;
+            submit.pCommandBufferInfos = &command_info;
+            const VkResult submitted = vkQueueSubmit2(device_->queue(), 1, &submit, frame.done);
+            if (submitted != VK_SUCCESS) {
+                // The fence was reset and nothing will signal it: make it again, signalled, so that
+                // the next frame does not wait a minute for it.
+                vkDestroyFence(device, frame.done, nullptr);
+                frame.done = VK_NULL_HANDLE;
+                VkFenceCreateInfo fence{};
+                fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+                fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+                check(vkCreateFence(device, &fence, nullptr, &frame.done), "vkCreateFence");
+                check(submitted, "vkQueueSubmit2");
+            }
+        } catch (...) {
+            // Nothing of this frame will run: the shadow maps it may have recorded are drawn
+            // again in the next one.
+            renderer.discard_recording();
+            throw;
         }
         renderer.mark_recorded();
         frame_ = (frame_ + 1) % static_cast<std::uint32_t>(frames_.size());

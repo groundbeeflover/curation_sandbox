@@ -3,6 +3,7 @@
 #include "cs/gpu/standard_tier.hpp"
 
 #include "cs/gpu/pipeline.hpp"
+#include "cs/gpu/shadows.hpp"
 #include "upload.hpp"
 
 #include <cs/core/colour.hpp>
@@ -35,6 +36,10 @@ namespace cs::gpu {
 namespace {
 
 using detail::check;
+using detail::create_image;
+using detail::destroy_image;
+using detail::image_fits;
+using detail::supports;
 
 constexpr double pi = std::numbers::pi;
 
@@ -186,62 +191,6 @@ constexpr VkFormat white_format = VK_FORMAT_R8G8B8A8_UNORM;
 
 constexpr VkImageSubresourceRange depth_range{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
 
-bool supports(VkPhysicalDevice physical_device, VkFormat format, VkFormatFeatureFlags features) {
-    VkFormatProperties properties{};
-    vkGetPhysicalDeviceFormatProperties(physical_device, format, &properties);
-    return (properties.optimalTilingFeatures & features) == features;
-}
-
-// Whether the device can make a 2D image this large in this format and use (maxExtent and
-// maxResourceSize, which can be smaller than maxImageDimension2D allows).
-bool image_fits(VkPhysicalDevice physical_device, VkFormat format, VkImageUsageFlags usage,
-                std::uint32_t width, std::uint32_t height, VkDeviceSize texel_bytes) {
-    VkImageFormatProperties properties{};
-    if (vkGetPhysicalDeviceImageFormatProperties(physical_device, format, VK_IMAGE_TYPE_2D,
-                                                 VK_IMAGE_TILING_OPTIMAL, usage, 0,
-                                                 &properties) != VK_SUCCESS)
-        return false;
-    return width <= properties.maxExtent.width && height <= properties.maxExtent.height &&
-           VkDeviceSize{width} * height <= properties.maxResourceSize / texel_bytes;
-}
-
-void create_image(VmaAllocator allocator, VkDevice device, VkFormat format, VkImageUsageFlags usage,
-                  std::uint32_t width, std::uint32_t height, VkImageAspectFlags aspect,
-                  VkImage& image, VmaAllocation& allocation, VkImageView& view) {
-    VkImageCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = format;
-    info.extent = {width, height, 1};
-    info.mipLevels = 1;
-    info.arrayLayers = 1;
-    info.samples = VK_SAMPLE_COUNT_1_BIT;
-    info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = usage;
-    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VmaAllocationCreateInfo allocation_info{};
-    allocation_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    check(vmaCreateImage(allocator, &info, &allocation_info, &image, &allocation, nullptr),
-          "allocating an image", "StandardTier");
-
-    VkImageViewCreateInfo view_info{};
-    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    view_info.image = image;
-    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view_info.format = format;
-    view_info.subresourceRange = {aspect, 0, 1, 0, 1};
-    check(vkCreateImageView(device, &view_info, nullptr, &view), "creating an image view",
-          "StandardTier");
-}
-
-void destroy_image(VmaAllocator allocator, VkDevice device, VkImage image, VmaAllocation allocation,
-                   VkImageView view) noexcept {
-    vkDestroyImageView(device, view, nullptr);
-    if (image != VK_NULL_HANDLE)
-        vmaDestroyImage(allocator, image, allocation);
-}
-
 } // namespace
 
 // ---- Lights ------------------------------------------------------------------------------------
@@ -300,17 +249,6 @@ StandardTier::StandardTier(const Device& device, const Scene& scene,
     : device_(&device), scene_(&scene), width_(width), height_(height),
       light_count_(lights.size()) {
     const VkPhysicalDevice physical_device = device.physical_device();
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(physical_device, &properties);
-    // cs::Image counts pixels in int, so no side may exceed INT_MAX either.
-    const std::uint32_t max_side =
-        std::min<std::uint32_t>(properties.limits.maxImageDimension2D,
-                                static_cast<std::uint32_t>(std::numeric_limits<int>::max()));
-    if (width == 0 || height == 0 || width > max_side || height > max_side)
-        throw std::invalid_argument("StandardTier: " + std::to_string(width) + "x" +
-                                    std::to_string(height) + " is not a size from 1x1 to " +
-                                    std::to_string(max_side) + "x" + std::to_string(max_side));
-
     if (!supports(physical_device, hdr_format,
                   VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                       VK_FORMAT_FEATURE_TRANSFER_SRC_BIT))
@@ -324,17 +262,15 @@ StandardTier::StandardTier(const Device& device, const Scene& scene,
     }
     if (depth_format_ == VK_FORMAT_UNDEFINED)
         throw std::runtime_error("StandardTier: the device has no depth format to render to");
-    if (!image_fits(physical_device, hdr_format, hdr_usage, width, height, hdr_texel_bytes) ||
-        !image_fits(physical_device, depth_format_, depth_usage, width, height,
-                    depth_texel_bytes) ||
-        VkDeviceSize{width} * height > detail::max_buffer_bytes(device) / hdr_texel_bytes)
-        throw std::invalid_argument("StandardTier: " + std::to_string(width) + "x" +
-                                    std::to_string(height) +
-                                    " is larger than the device can allocate as one image");
+    check_size(width, height);
 
-    const LightTable table = make_light_table(lights);
+    LightTable table = make_light_table(lights);
     try {
-        create_images();
+        create_targets();
+        create_white_image();
+        // Before the upload: it sets the lights' shadow fields.
+        shadows_ = std::make_unique<ShadowAtlas>(device, table.lights);
+        shadows_->set_scene(scene);
         upload_lights(table);
         create_descriptors();
         create_pipeline();
@@ -348,7 +284,12 @@ StandardTier::~StandardTier() {
     destroy();
 }
 
+std::uint64_t StandardTier::shadow_maps_rendered() const {
+    return shadows_->maps_rendered();
+}
+
 void StandardTier::destroy() noexcept {
+    shadows_.reset();
     const VkDevice device = device_->device();
     const VmaAllocator allocator = device_->allocator();
     vkDestroyPipeline(device, pipeline_, nullptr);
@@ -358,21 +299,82 @@ void StandardTier::destroy() noexcept {
     vkDestroySampler(device, sampler_, nullptr);
     if (lights_ != VK_NULL_HANDLE)
         vmaDestroyBuffer(allocator, lights_, lights_allocation_);
-    destroy_image(allocator, device, depth_image_, depth_allocation_, depth_view_);
-    destroy_image(allocator, device, hdr_image_, hdr_allocation_, hdr_view_);
-    destroy_image(allocator, device, white_image_, white_allocation_, white_view_);
+    destroy_image(*device_, depth_image_, depth_allocation_, depth_view_);
+    destroy_image(*device_, hdr_image_, hdr_allocation_, hdr_view_);
+    destroy_image(*device_, white_image_, white_allocation_, white_view_);
 }
 
-void StandardTier::create_images() {
-    const VkDevice device = device_->device();
-    const VmaAllocator allocator = device_->allocator();
-    create_image(allocator, device, hdr_format, hdr_usage, width_, height_,
-                 VK_IMAGE_ASPECT_COLOR_BIT, hdr_image_, hdr_allocation_, hdr_view_);
-    create_image(allocator, device, depth_format_, depth_usage, width_, height_,
-                 VK_IMAGE_ASPECT_DEPTH_BIT, depth_image_, depth_allocation_, depth_view_);
-    create_image(allocator, device, white_format,
-                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1, 1,
-                 VK_IMAGE_ASPECT_COLOR_BIT, white_image_, white_allocation_, white_view_);
+void StandardTier::check_size(std::uint32_t width, std::uint32_t height) const {
+    const VkPhysicalDevice physical_device = device_->physical_device();
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physical_device, &properties);
+    // cs::Image counts pixels in int, so no side may exceed INT_MAX either.
+    const std::uint32_t max_side =
+        std::min<std::uint32_t>(properties.limits.maxImageDimension2D,
+                                static_cast<std::uint32_t>(std::numeric_limits<int>::max()));
+    if (width == 0 || height == 0 || width > max_side || height > max_side)
+        throw std::invalid_argument("StandardTier: " + std::to_string(width) + "x" +
+                                    std::to_string(height) + " is not a size from 1x1 to " +
+                                    std::to_string(max_side) + "x" + std::to_string(max_side));
+    if (!image_fits(physical_device, hdr_format, hdr_usage, width, height, hdr_texel_bytes) ||
+        !image_fits(physical_device, depth_format_, depth_usage, width, height,
+                    depth_texel_bytes) ||
+        VkDeviceSize{width} * height > detail::max_buffer_bytes(*device_) / hdr_texel_bytes)
+        throw std::invalid_argument("StandardTier: " + std::to_string(width) + "x" +
+                                    std::to_string(height) +
+                                    " is larger than the device can allocate as one image");
+}
+
+void StandardTier::create_targets() {
+    constexpr const char* who = "StandardTier";
+    create_image(*device_, hdr_format, hdr_usage, width_, height_, VK_IMAGE_ASPECT_COLOR_BIT,
+                 hdr_image_, hdr_allocation_, hdr_view_, who);
+    create_image(*device_, depth_format_, depth_usage, width_, height_, VK_IMAGE_ASPECT_DEPTH_BIT,
+                 depth_image_, depth_allocation_, depth_view_, who);
+}
+
+void StandardTier::create_white_image() {
+    create_image(
+        *device_, white_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 1, 1,
+        VK_IMAGE_ASPECT_COLOR_BIT, white_image_, white_allocation_, white_view_, "StandardTier");
+}
+
+void StandardTier::resize(std::uint32_t width, std::uint32_t height) {
+    if (width == width_ && height == height_)
+        return;
+    check_size(width, height);
+    // The old images stay until the new ones exist, so that a failure leaves the tier as it was.
+    const std::uint32_t old_width = std::exchange(width_, width);
+    const std::uint32_t old_height = std::exchange(height_, height);
+    const VkImage old_hdr = std::exchange(hdr_image_, VK_NULL_HANDLE);
+    const VmaAllocation old_hdr_allocation = std::exchange(hdr_allocation_, VK_NULL_HANDLE);
+    const VkImageView old_hdr_view = std::exchange(hdr_view_, VK_NULL_HANDLE);
+    const VkImage old_depth = std::exchange(depth_image_, VK_NULL_HANDLE);
+    const VmaAllocation old_depth_allocation = std::exchange(depth_allocation_, VK_NULL_HANDLE);
+    const VkImageView old_depth_view = std::exchange(depth_view_, VK_NULL_HANDLE);
+    try {
+        create_targets();
+    } catch (...) {
+        destroy_image(*device_, depth_image_, depth_allocation_, depth_view_);
+        destroy_image(*device_, hdr_image_, hdr_allocation_, hdr_view_);
+        width_ = old_width;
+        height_ = old_height;
+        hdr_image_ = old_hdr;
+        hdr_allocation_ = old_hdr_allocation;
+        hdr_view_ = old_hdr_view;
+        depth_image_ = old_depth;
+        depth_allocation_ = old_depth_allocation;
+        depth_view_ = old_depth_view;
+        throw;
+    }
+    destroy_image(*device_, old_depth, old_depth_allocation, old_depth_view);
+    destroy_image(*device_, old_hdr, old_hdr_allocation, old_hdr_view);
+}
+
+void StandardTier::discard_shadows() const {
+    if (shadows_in_last_record_)
+        shadows_->invalidate();
+    shadows_in_last_record_ = false;
 }
 
 // Copies the lights to a device-local buffer through a staging buffer, and clears the white
@@ -452,10 +454,12 @@ void StandardTier::create_descriptors() {
     check(vkCreateSampler(device, &sampler_info, nullptr, &sampler_), "creating the sampler",
           "StandardTier");
 
-    // standard.slang: binding 0 the albedo texture, binding 1 the sampler, fixed here.
-    const std::array<VkDescriptorSetLayoutBinding, 2> bindings{{
+    // standard.slang: binding 0 the albedo texture, binding 1 the sampler, fixed here, binding 2
+    // the shadow atlas, the same in every set.
+    const std::array<VkDescriptorSetLayoutBinding, 3> bindings{{
         {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, &sampler_},
+        {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     }};
     VkDescriptorSetLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -468,7 +472,7 @@ void StandardTier::create_descriptors() {
     const std::span<const Texture> textures = scene_->textures();
     const auto set_count = static_cast<std::uint32_t>(textures.size() + 1);
     const std::array<VkDescriptorPoolSize, 2> sizes{{
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, set_count},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * set_count},
         {VK_DESCRIPTOR_TYPE_SAMPLER, set_count},
     }};
     VkDescriptorPoolCreateInfo pool_info{};
@@ -492,18 +496,26 @@ void StandardTier::create_descriptors() {
     texture_sets_.assign(sets.begin(), sets.end() - 1);
 
     std::vector<VkDescriptorImageInfo> images(set_count);
-    std::vector<VkWriteDescriptorSet> writes(set_count);
+    const VkDescriptorImageInfo atlas{VK_NULL_HANDLE, shadows_->view(),
+                                      VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
+    std::vector<VkWriteDescriptorSet> writes(2 * std::size_t{set_count});
     for (std::uint32_t i = 0; i < set_count; ++i) {
         images[i].imageView = i < textures.size() ? textures[i].view : white_view_;
         images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet = sets[i];
-        writes[i].dstBinding = 0;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        writes[i].pImageInfo = &images[i];
+        VkWriteDescriptorSet& texture = writes[2 * std::size_t{i}];
+        texture.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        texture.dstSet = sets[i];
+        texture.dstBinding = 0;
+        texture.descriptorCount = 1;
+        texture.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        texture.pImageInfo = &images[i];
+        VkWriteDescriptorSet& shadows = writes[2 * std::size_t{i} + 1];
+        shadows = texture;
+        shadows.dstBinding = 2;
+        shadows.pImageInfo = &atlas;
     }
-    vkUpdateDescriptorSets(device, set_count, writes.data(), 0, nullptr);
+    vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0,
+                           nullptr);
 }
 
 void StandardTier::create_pipeline() {
@@ -604,6 +616,7 @@ void StandardTier::create_pipeline() {
 }
 
 void StandardTier::record(VkCommandBuffer commands, const world::Camera& camera) const {
+    shadows_in_last_record_ = false;
     ForwardPush push{};
     set_view(push, camera, width_, height_); // throws before anything is recorded
     push.vertices = scene_->vertices().address;
@@ -611,6 +624,10 @@ void StandardTier::record(VkCommandBuffer commands, const world::Camera& camera)
     push.materials = scene_->materials().address;
     push.lights = lights_address_;
     push.light_count = static_cast<std::uint32_t>(light_count_);
+
+    // The lights' shadow maps, the first time: the scene and the lights cannot change after.
+    const bool first = !shadows_->initialised();
+    shadows_in_last_record_ = shadows_->record(commands) > 0 || first;
 
     // Both images start from UNDEFINED, discarding the last frame: after the reads of the HDR
     // image that may follow a frame (a tone-mapping or reduction pass, a readback), and after
@@ -732,7 +749,13 @@ StandardImages StandardTier::render(const world::Camera& camera) const {
         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     detail::record_barriers(cmd, {}, std::span(&to_readers, 1));
     detail::record_host_read(cmd, readback);
-    commands.submit_and_wait();
+    try {
+        commands.submit_and_wait();
+    } catch (...) {
+        // The shadow maps that record() rendered may never have run.
+        discard_shadows();
+        throw;
+    }
     readback.invalidate();
 
     StandardImages images{Image(static_cast<int>(width_), static_cast<int>(height_)), {}};

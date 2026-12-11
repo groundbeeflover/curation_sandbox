@@ -65,8 +65,18 @@ struct MeshRange {
     std::uint32_t vertex_count = 0;
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0; // three per triangle
+    bool operator==(const MeshRange&) const = default;
 };
 static_assert(sizeof(MeshRange) == 16);
+
+// What one mesh of the world is, for the shadow maps (shadows.hpp): where it lies, and a hash of
+// its positions and indices, so that a mesh that changes is told from one that does not.
+struct MeshShape {
+    glm::vec3 min_m{0.0f}; // its bounds in its own coordinates; min > max when it has no vertices
+    glm::vec3 max_m{0.0f};
+    std::uint64_t hash = 0; // FNV-1a over its positions' float bits, then its indices
+    bool operator==(const MeshShape&) const = default;
+};
 
 // One instance of the world, in the order of World::instances: 80 bytes.
 struct InstanceData {
@@ -187,6 +197,7 @@ class Scene {
 
     // Host copies of what the GPU holds, for draw loops.
     [[nodiscard]] std::span<const MeshRange> meshes() const { return meshes_; }
+    [[nodiscard]] std::span<const MeshShape> mesh_shapes() const { return mesh_shapes_; }
     [[nodiscard]] std::span<const InstanceData> instance_data() const { return instance_data_; }
     [[nodiscard]] std::span<const MaterialData> material_data() const { return material_data_; }
 
@@ -212,6 +223,7 @@ class Scene {
     std::array<SceneBuffer, buffer_count> buffers_{};
     std::array<VmaAllocation, buffer_count> buffer_allocations_{};
     std::vector<MeshRange> meshes_;
+    std::vector<MeshShape> mesh_shapes_; // one per mesh
     std::vector<InstanceData> instance_data_;
     std::vector<MaterialData> material_data_;
     std::vector<Texture> textures_;

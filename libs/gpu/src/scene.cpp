@@ -6,6 +6,7 @@
 
 #include <cs/assets/asset_file.hpp>
 
+#include <glm/common.hpp>
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
@@ -93,7 +94,37 @@ struct Geometry {
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<MeshRange> ranges;
+    std::vector<MeshShape> shapes;
 };
+
+// A mesh's bounds, and FNV-1a (64-bit) over its positions' float bits and then its indices: the
+// floats it is uploaded as, so that two meshes that upload alike hash alike.
+MeshShape shape_of(const geom::Mesh& mesh) {
+    MeshShape shape;
+    shape.min_m = glm::vec3(std::numeric_limits<float>::infinity());
+    shape.max_m = glm::vec3(-std::numeric_limits<float>::infinity());
+    std::uint64_t hash = 0xcbf2'9ce4'8422'2325u;
+    const auto add = [&hash](std::uint32_t word) {
+        for (int b = 0; b < 4; ++b) {
+            hash ^= (word >> (8 * b)) & 0xFFu;
+            hash *= 0x0000'0100'0000'01B3u;
+        }
+    };
+    for (const glm::dvec3& position : mesh.positions) {
+        const glm::vec3 p(position);
+        shape.min_m = glm::min(shape.min_m, p);
+        shape.max_m = glm::max(shape.max_m, p);
+        for (int c = 0; c < 3; ++c) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &p[c], sizeof bits);
+            add(bits);
+        }
+    }
+    for (const std::uint32_t index : mesh.indices)
+        add(index);
+    shape.hash = hash;
+    return shape;
+}
 
 Geometry flatten(const std::vector<geom::Mesh>& meshes) {
     // vertexOffset is an int32_t, first_index a uint32_t.
@@ -114,7 +145,9 @@ Geometry flatten(const std::vector<geom::Mesh>& meshes) {
     geometry.vertices.reserve(static_cast<std::size_t>(vertex_total));
     geometry.indices.reserve(static_cast<std::size_t>(index_total));
     geometry.ranges.reserve(meshes.size());
+    geometry.shapes.reserve(meshes.size());
     for (const geom::Mesh& mesh : meshes) {
+        geometry.shapes.push_back(shape_of(mesh));
         geometry.ranges.push_back({static_cast<std::uint32_t>(geometry.vertices.size()),
                                    static_cast<std::uint32_t>(mesh.positions.size()),
                                    static_cast<std::uint32_t>(geometry.indices.size()),
@@ -305,6 +338,7 @@ Scene::Scene(const Device& device, const world::World& world, const TextureLoade
     validate(world);
     const Geometry geometry = flatten(world.meshes);
     meshes_ = geometry.ranges;
+    mesh_shapes_ = geometry.shapes;
 
     instance_data_.reserve(world.instances.size());
     for (const world::Instance& instance : world.instances) {

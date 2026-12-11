@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Standard tier's forward pass (libs/gpu/include/cs/gpu/standard_tier.hpp): every instance of
-// the scene, lit exactly by every luminaire, without shadows, into one HDR target whose RGB is
-// radiance in nits and whose A is illuminance in lux.
+// the scene, lit exactly by every luminaire, each through its shadow map (shadows.hpp), into one
+// HDR target whose RGB is radiance in nits and whose A is illuminance in lux.
 //
 // There is no vertex input: the vertex shader reads the scene's buffers through their device
 // addresses (cs/gpu/scene.hpp). Each instance is one indexed draw whose vertexOffset is its mesh's
@@ -14,24 +14,11 @@
 
 import lighting;
 import luminaire;
+import scene;
 
 // ---- The scene, as cs/gpu/scene.hpp lays it out -------------------------------------------------
-// Written with scalars and float4s only, so that every offset is the C++ one under any layout
-// rule: Vertex's two float3s would not be, under std430.
-
-struct Vertex {
-    float px, py, pz; // position_m
-    float nx, ny, nz; // normal
-    float u, v;
-};
-
-struct InstanceData {
-    float4 transform[4]; // columns: the mesh's coordinates to the world
-    uint mesh;
-    uint material;
-    uint first_index;
-    uint vertex_offset;
-};
+// Vertex and InstanceData are scene.slang's; MaterialData is written, like them, with scalars and
+// float4s only.
 
 static const uint material_painting = 1; // MaterialKind::painting
 static const uint no_texture = 0xFFFFFFFFu;
@@ -52,6 +39,8 @@ struct MaterialData {
 // the tier's one sampler: trilinear, clamped to the edge.
 [[vk::binding(0, 0)]] Texture2D<float4> albedo_texture;
 [[vk::binding(1, 0)]] SamplerState albedo_sampler;
+// The lights' shadow maps (cs/gpu/shadows.hpp), read texel by texel: the same in every set.
+[[vk::binding(2, 0)]] Texture2D<float> shadow_atlas;
 
 // cs::gpu's push constants for this pass: 120 bytes.
 struct ForwardPush {
@@ -80,8 +69,7 @@ Varyings vertex_main(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanI
                      uniform ForwardPush push) {
     const InstanceData object = push.instances[instance];
     const Vertex v = push.vertices[vertex];
-    const float3 position_m = (object.transform[0] * v.px + object.transform[1] * v.py +
-                               object.transform[2] * v.pz + object.transform[3]).xyz;
+    const float3 position_m = world_position(object, v);
     // The transforms are rotations and translations, so the upper 3x3 turns normals too.
     const float3 normal = object.transform[0].xyz * v.nx + object.transform[1].xyz * v.ny +
                           object.transform[2].xyz * v.nz;
@@ -115,7 +103,8 @@ float4 fragment_main(Varyings input, uniform ForwardPush push) : SV_Target {
     if (dot(normal, push.eye.xyz - input.position_m * push.eye.w) < 0.0)
         normal = -normal;
 
-    const DirectLight light = direct_light(input.position_m, normal, push.lights, push.light_count);
+    const DirectLight light =
+        direct_light(input.position_m, normal, push.lights, push.light_count, shadow_atlas);
     return float4(albedo * (1.0 / 3.14159265358979) * light.coloured_lux, light.lux);
 }
 

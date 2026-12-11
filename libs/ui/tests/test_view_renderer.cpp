@@ -116,7 +116,7 @@ TEST_CASE("ViewRenderer: renders the skeleton headless at the size asked; not re
         REQUIRE(brighter.size() == image.size());
         CHECK(sum_rgb(brighter) > sum_rgb(image));
 
-        // Size 0 drops the tier: not ready, until a size with area comes.
+        // Size 0 drops the pass: not ready, until a size with area comes, which resizes the tier.
         renderer.set_size(0, 36);
         CHECK_FALSE(renderer.ready());
         renderer.set_size(0, 0);
