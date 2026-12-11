@@ -430,6 +430,8 @@ TEMPLATE_TEST_CASE("pbr_neutral takes a +inf channel as the largest finite value
                           V(inf, -inf, 0.2), V(inf, std::numeric_limits<T>::quiet_NaN(), 0.2)}) {
         INFO("input (" << input.r << ", " << input.g << ", " << input.b << ")");
         check_white(cs::pbr_neutral(input));
+        // The bit-exact claim above: g rounds to 1, so the result is new_peak, which rounds to 1.
+        CHECK(cs::pbr_neutral(input) == V(1));
     }
     // The limit of (x, 0.5, 0.2) as x grows: finite inputs on the way there lie about
     // 1 / (0.15 x) from white (7e-6 at 1e6), within 1e-6 from 1e7 on, and +inf is exactly the
