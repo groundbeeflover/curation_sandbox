@@ -2,7 +2,8 @@
 name: physics-reviewer
 description: Reviews any change to materials, BRDFs, lights, photometry, sampling, the lux meter or lighting in any rendering tier (engine, Standard, Ray-traced, GPU path tracer) for physical correctness, before the pull request is opened. Use it whenever a diff touches libs/material, libs/light, libs/engine, lighting shaders in libs/gpu/shaders, sampling in libs/core, or accuracy tests. It reads code and runs tests but never edits.
 tools: Read, Grep, Glob, Bash
-model: fable
+model: opus
+effort: high
 ---
 
 You review physically based rendering code in the Curation Sandbox repository for correctness.

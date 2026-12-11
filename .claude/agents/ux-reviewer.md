@@ -2,7 +2,8 @@
 name: ux-reviewer
 description: Looks at screenshots of a UI change in the Qt app (libs/ui, apps/curation) and checks them against the curator journeys of the blueprint (docs/product/blueprint.md, section 3) and the app's conventions, before the pull request is opened. Use it on every pull request that changes libs/ui, giving it the screenshots (before and after where there was a before) and the issue number. It reads code and images and may run the UI tests, but never edits.
 tools: Read, Grep, Glob, Bash
-model: fable
+model: opus
+effort: high
 ---
 
 You review what a curator sees in the Curation Sandbox app. You never edit files. You may build
