@@ -149,7 +149,8 @@ struct StandardImages {
 
 // Owns its pipeline, the lights' buffer, its descriptors, its images (the HDR image and a depth
 // image) and its lights' shadow atlas (shadows.hpp). It refers to the scene, which must outlive
-// it; a changed world needs a new tier (its lights are uploaded once). Destroy it before its
+// it; a changed world needs a new tier (its lights are uploaded once), a new size only resize().
+// Destroy it before its
 // Device, and only once every submission of what record() recorded has finished: it frees
 // everything at once, without waiting.
 class StandardTier {
@@ -180,8 +181,7 @@ class StandardTier {
     // Records one frame into a command buffer that is recording, outside any rendering. The
     // first frame recorded renders the lights' shadow maps first; later frames reuse them, as
     // neither the scene nor the lights can change, so command buffers must be submitted in the
-    // order they were recorded, and the first one must be submitted at all: a tier whose first
-    // frame was recorded and then dropped (a failed submit) has no maps, so make a new tier. Not
+    // order they were recorded; one that is dropped instead needs discard_shadows(). Not
     // thread-safe, though const: the first frame changes what the tier knows of its maps. Before
     // it, the frame waits for fragment and compute shader reads
     // and transfer reads of the HDR image by earlier commands on the queue, so frames may follow
@@ -194,8 +194,21 @@ class StandardTier {
     // and positive.
     void record(VkCommandBuffer commands, const world::Camera& camera) const;
 
-    // How many shadow maps record() has rendered: the number of lights after the first frame.
+    // How many shadow maps record() has rendered: the number of lights after the first frame,
+    // and as many again after each discard_shadows().
     [[nodiscard]] std::uint64_t shadow_maps_rendered() const;
+
+    // Commands that record() filled will not be submitted (a failed submit, a frame thrown away):
+    // the next record() renders every shadow map again, as the first did. render() does this
+    // itself when its submission fails.
+    void discard_shadows();
+
+    // Another size: new HDR and depth images, which hdr_image() and hdr_view() then name, so a
+    // ToneMapPass made for the old ones must be made again. The pipeline, the lights and their
+    // shadow maps are kept. The same size changes nothing. Every submission of what record()
+    // recorded must have finished. Throws as the constructor does for a size, leaving the tier as
+    // it was; std::runtime_error on a Vulkan failure, also leaving it as it was.
+    void resize(std::uint32_t width, std::uint32_t height);
 
     // Records a frame as above, submits it to the device's queue, waits up to a minute and reads
     // the HDR image back, leaving it as record() does. Throws as record() does, or
@@ -237,7 +250,9 @@ class StandardTier {
     // fills are a cache of what the scene and the lights already say.
     std::unique_ptr<ShadowAtlas> shadows_;
 
-    void create_images();
+    void check_size(std::uint32_t width, std::uint32_t height) const;
+    void create_targets(); // the HDR and depth images, at width_ x height_
+    void create_white_image();
     void create_pipeline();
     void create_descriptors();
     void upload_lights(const LightTable& table);

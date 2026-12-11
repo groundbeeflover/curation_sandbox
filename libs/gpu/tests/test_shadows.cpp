@@ -189,9 +189,10 @@ std::uint32_t max_image_dimension(const Device& gpu) {
     return properties.limits.maxImageDimension2D;
 }
 
-// Records commands with `record` into a one-time command buffer, submits it to the device's
-// queue and waits for it, then frees the pool and fence.
-void submit_and_wait(const Device& gpu, const std::function<void(VkCommandBuffer)>& record) {
+// Records commands with `record` into a one-time command buffer and, when `run`, submits it to
+// the device's queue and waits for it; then frees the pool and fence, the commands unrun when not.
+void record_commands(const Device& gpu, bool run,
+                     const std::function<void(VkCommandBuffer)>& record) {
     const VkDevice device = gpu.device();
     VkCommandPool pool = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
@@ -220,6 +221,8 @@ void submit_and_wait(const Device& gpu, const std::function<void(VkCommandBuffer
     REQUIRE(vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS);
     record(commands);
     REQUIRE(vkEndCommandBuffer(commands) == VK_SUCCESS);
+    if (!run)
+        return;
 
     VkCommandBufferSubmitInfo command_submit{};
     command_submit.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -230,6 +233,15 @@ void submit_and_wait(const Device& gpu, const std::function<void(VkCommandBuffer
     submit.pCommandBufferInfos = &command_submit;
     REQUIRE(vkQueueSubmit2(gpu.queue(), 1, &submit, fence) == VK_SUCCESS);
     REQUIRE(vkWaitForFences(device, 1, &fence, VK_TRUE, 60'000'000'000ull) == VK_SUCCESS);
+}
+
+void submit_and_wait(const Device& gpu, const std::function<void(VkCommandBuffer)>& record) {
+    record_commands(gpu, true, record);
+}
+
+// Records commands and drops them, as a frame whose submission failed.
+void record_and_drop(const Device& gpu, const std::function<void(VkCommandBuffer)>& record) {
+    record_commands(gpu, false, record);
 }
 
 // Records the atlas's out-of-date maps, submits them and waits: how many it rendered.
@@ -748,6 +760,125 @@ TEST_CASE("shadows: the Standard tier renders each light's map in its first fram
         tier.record(commands, camera);
     });
     CHECK(tier.shadow_maps_rendered() == w.lights.size());
+}
+
+TEST_CASE("shadows: invalidate marks every map out of date, and the next record renders them "
+          "all",
+          "[gpu][shadows]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const world::World w = two_spots_world();
+    const Scene scene(*gpu, w, no_loader());
+    LightTable table = cs::gpu::make_light_table(w.lights);
+    ShadowAtlas atlas(*gpu, table.lights);
+    atlas.set_scene(scene);
+    CHECK(record_atlas(*gpu, atlas) == 2);
+    CHECK(record_atlas(*gpu, atlas) == 0);
+
+    atlas.invalidate();
+    CHECK(atlas.out_of_date(0));
+    CHECK(atlas.out_of_date(1));
+    CHECK(record_atlas(*gpu, atlas) == 2);
+    CHECK(atlas.maps_rendered() == 4);
+    CHECK(record_atlas(*gpu, atlas) == 0);
+}
+
+namespace {
+
+// Two spots seen from below their occluders, 6 m tall: both shadows in the picture.
+constexpr int two_spots_width = 129;
+constexpr int two_spots_height = 65;
+world::Camera two_spots_camera() {
+    return looking_down(0.0, 0.0, 0.5, 6.0);
+}
+
+// How many pixels see the floor within 8 cm of the centre of either occluder's shadow, and of
+// those how many read light. Each occluder is a 0.2 m square 2 m above the floor and 2 m below
+// its spot, so its umbra is a 0.3 m square: 8 cm from its centre is inside it by more than the
+// filter's footprint (millimetres), so nothing there may read light; and a pixel is 9 cm, so at
+// least one pixel of each is that near.
+struct UmbraPixels {
+    int seen = 0;
+    int lit = 0;
+};
+UmbraPixels umbra_pixels(const StandardImages& images, const world::Camera& camera) {
+    UmbraPixels result;
+    for (int y = 0; y < two_spots_height; ++y) {
+        for (int x = 0; x < two_spots_width; ++x) {
+            const dvec3 p = floor_point(camera, two_spots_width, two_spots_height, x, y);
+            for (const dvec3 light_m : {light0_m, light1_m}) {
+                if (glm::length(glm::dvec2(p.x - light_m.x, p.y - light_m.y)) < 0.08) {
+                    ++result.seen;
+                    result.lit += lux_at(images, x, y) > 0.0f;
+                }
+            }
+        }
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("shadows: a Standard tier whose first frame was dropped draws its shadows again after "
+          "discard_shadows",
+          "[gpu][shadows][standard]") {
+    // Without discard_shadows, the tier would take the dropped frame's maps as rendered and read an
+    // atlas that nothing ever wrote, in a layout it never entered: the validation layer fails
+    // the test then.
+    const std::unique_ptr<Device> gpu = make_device();
+    const world::World w = two_spots_world();
+    const Scene scene(*gpu, w, no_loader());
+    const world::Camera camera = two_spots_camera();
+    const StandardTier reference(*gpu, scene, w.lights, two_spots_width, two_spots_height);
+    const StandardImages expected = reference.render(camera);
+    const UmbraPixels umbra = umbra_pixels(expected, camera);
+    REQUIRE(umbra.seen >= 2);
+    CHECK(umbra.lit == 0);
+
+    StandardTier tier(*gpu, scene, w.lights, two_spots_width, two_spots_height);
+    record_and_drop(*gpu, [&](VkCommandBuffer commands) { tier.record(commands, camera); });
+    CHECK(tier.shadow_maps_rendered() == w.lights.size());
+    tier.discard_shadows();
+    const StandardImages images = tier.render(camera);
+    CHECK(tier.shadow_maps_rendered() == 2 * w.lights.size());
+    // The same frame as a tier that dropped nothing, to the bit: the same commands on the same
+    // device.
+    CHECK(images.illuminance_lux == expected.illuminance_lux);
+    CHECK(umbra_pixels(images, camera).lit == 0);
+}
+
+TEST_CASE("shadows: a resized Standard tier keeps its shadow maps and draws as a new tier of that "
+          "size",
+          "[gpu][shadows][standard]") {
+    const std::unique_ptr<Device> gpu = make_device();
+    const world::World w = two_spots_world();
+    const Scene scene(*gpu, w, no_loader());
+    const world::Camera camera = two_spots_camera();
+    StandardTier tier(*gpu, scene, w.lights, 33, 17);
+    (void)tier.render(camera);
+    CHECK(tier.shadow_maps_rendered() == w.lights.size());
+
+    tier.resize(two_spots_width, two_spots_height);
+    CHECK(tier.width() == two_spots_width);
+    CHECK(tier.height() == two_spots_height);
+    const StandardImages resized = tier.render(camera);
+    REQUIRE(resized.radiance.width() == two_spots_width);
+    REQUIRE(resized.radiance.height() == two_spots_height);
+    CHECK(tier.shadow_maps_rendered() == w.lights.size()); // not rendered again
+    CHECK(umbra_pixels(resized, camera).lit == 0);
+    const StandardTier fresh(*gpu, scene, w.lights, two_spots_width, two_spots_height);
+    CHECK(resized.illuminance_lux == fresh.render(camera).illuminance_lux);
+
+    // The same size changes nothing; a size it refuses leaves it as it was.
+    const VkImageView view = tier.hdr_view();
+    tier.resize(two_spots_width, two_spots_height);
+    CHECK(tier.hdr_view() == view);
+    CHECK_THROWS_AS(tier.resize(0, two_spots_height), std::invalid_argument);
+    CHECK_THROWS_AS(tier.resize(two_spots_width, std::numeric_limits<std::uint32_t>::max()),
+                    std::invalid_argument);
+    CHECK(tier.width() == two_spots_width);
+    CHECK(tier.height() == two_spots_height);
+    CHECK(tier.hdr_view() == view);
+    CHECK(tier.render(camera).illuminance_lux == resized.illuminance_lux);
 }
 
 TEST_CASE("shadows: a Standard tier without lights renders no map", "[gpu][shadows][standard]") {

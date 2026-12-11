@@ -338,6 +338,11 @@ void ShadowAtlas::set_lights(std::span<const LightData> lights) {
     }
 }
 
+void ShadowAtlas::invalidate() {
+    out_of_date_.assign(out_of_date_.size(), true);
+    initialised_ = false;
+}
+
 void ShadowAtlas::set_scene(const Scene& scene) {
     scene_ = &scene;
     for (std::size_t k = 0; k < lights_.size(); ++k) {
@@ -358,13 +363,15 @@ std::size_t ShadowAtlas::record(VkCommandBuffer commands) {
     if (stale.empty() && initialised_)
         return 0;
 
-    // After the lighting pass's reads of earlier frames; the first time, from nothing.
+    // After the lighting pass's reads of earlier frames. Earlier renderings of the atlas are
+    // covered too: each ended with the barrier below, which waits for its depth writes before
+    // the fragment shader stage this one waits for. That holds after invalidate() as well, when
+    // commands submitted before it may still be running. The first time, and after invalidate(),
+    // from nothing.
     constexpr VkPipelineStageFlags2 depth_stages =
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
     VkImageMemoryBarrier2 to_attachment = detail::image_barrier(
-        image_, 0, 1,
-        initialised_ ? detail::Access{VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE}
-                     : detail::Access{},
+        image_, 0, 1, {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE},
         {depth_stages, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT},
         initialised_ ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,

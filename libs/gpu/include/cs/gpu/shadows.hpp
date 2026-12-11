@@ -163,12 +163,18 @@ class ShadowAtlas {
     // outside any rendering, and marks them up to date; returns how many it rendered. Maps that
     // are up to date are left as they are, and with none out of date it records nothing at all
     // (but for the first time, which moves the atlas into the layout below).
-    // Before it, rendering waits for fragment shader reads of the atlas by earlier commands on the
-    // queue; after it, the atlas is in VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, its writes visible
-    // to fragment shader reads of later commands. The command buffer must be submitted, before any
-    // that a later record() fills: the maps are up to date only once it has run. Before
-    // set_scene, every map is rendered empty (nothing casts a shadow).
+    // Before it, rendering waits for fragment shader reads of the atlas by earlier commands on
+    // the queue, and so for their renderings of it; after it, the atlas is in
+    // VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, its writes visible to fragment shader reads of
+    // later commands. The command buffer must be submitted, before any that a later record()
+    // fills: the maps are up to date only once it has run. One that is dropped instead needs
+    // invalidate(). Before set_scene, every map is rendered empty (nothing casts a shadow).
     std::size_t record(VkCommandBuffer commands);
+
+    // What the atlas holds on the device is unknown: commands that record() filled were not
+    // submitted (a failed submit, a frame thrown away). Marks every map out of date, so that the
+    // next record() renders all of them again, from VK_IMAGE_LAYOUT_UNDEFINED.
+    void invalidate();
 
     // How many maps record() has rendered since the atlas was made.
     [[nodiscard]] std::uint64_t maps_rendered() const { return maps_rendered_; }
@@ -196,7 +202,8 @@ class ShadowAtlas {
         bool operator==(const Caster&) const = default;
     };
     std::vector<std::vector<Caster>> casters_;
-    bool initialised_ = false; // whether the atlas has left VK_IMAGE_LAYOUT_UNDEFINED
+    // Whether recorded commands have moved the atlas out of VK_IMAGE_LAYOUT_UNDEFINED.
+    bool initialised_ = false;
     // The atlas's side in texels: one with no lights, so that the lighting pass has an image.
     [[nodiscard]] std::uint32_t side() const { return std::max(layout_.atlas_texels, 1u); }
     std::uint64_t maps_rendered_ = 0;

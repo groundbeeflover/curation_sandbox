@@ -5,9 +5,10 @@
 // it: the window records it each frame before presenting the display image (M1-23), and the
 // headless view renders it and reads the display image back.
 //
-// A StandardTier is made for one world and one size (its lights are uploaded once, its images have
-// a fixed size), so a new world or a new size makes a new tier and a new pass, after waiting for
-// the device to be idle: the presenter's blit may still be reading the old display image.
+// A StandardTier is made for one world (its lights are uploaded once), so a new world makes a new
+// tier and a new pass; a new size resizes the tier, keeping its shadow maps, and makes a new pass.
+// Both wait for the device to be idle first: the presenter's blit may still be reading the old
+// display image.
 #pragma once
 
 #include <cs/gpu/device.hpp>
@@ -49,9 +50,9 @@ class ViewRenderer {
     // Throws as gpu::Scene and gpu::StandardTier do; the renderer then has no world.
     std::vector<std::string> set_world(const world::World& world,
                                        const std::filesystem::path& assets_folder);
-    // The size in pixels. The same size changes nothing; a new one makes the tier and pass again.
-    // A size of 0 drops them: nothing is drawn until a size with area comes. Throws as
-    // gpu::StandardTier does.
+    // The size in pixels. The same size changes nothing; a new one resizes the tier and makes the
+    // pass again. A size of 0 drops the pass: nothing is drawn until a size with area comes. Throws
+    // as gpu::StandardTier::resize does; the renderer then has no tier until the next world.
     void set_size(std::uint32_t width, std::uint32_t height);
 
     void set_camera(const world::Camera& camera) {
@@ -80,6 +81,9 @@ class ViewRenderer {
     // display image is then in TRANSFER_SRC_OPTIMAL, as present_source() says. Throws
     // std::invalid_argument, before recording anything, for a camera the tier refuses.
     void record(VkCommandBuffer commands) const;
+    // The commands of record() will not be submitted (recording or the submit failed): the next
+    // frame draws the tier's shadow maps again.
+    void discard_recording();
     // The display image, for Presenter::present() after the commands of record() were submitted.
     [[nodiscard]] gpu::PresentSource present_source() const;
 
