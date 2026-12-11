@@ -19,8 +19,8 @@
 // running). Errors are modal QMessageBoxes.
 //
 // Every dialog and message box is modal, so the tests answer them from a timer that runs inside
-// the dialog's event loop (ModalAnswerer, below): it records what it needs and never asserts, and
-// the test checks what it recorded once the menu item's trigger() has returned.
+// the dialog's event loop (ui_test.hpp's ModalAnswerer): it records what it needs and never
+// asserts, and the test checks what it recorded once the menu item's trigger() has returned.
 //
 // The tests that need no viewport use the application's window (make_main_window: features
 // registered, and with no Vulkan device no viewport) and run on any machine; those that drive the

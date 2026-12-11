@@ -191,9 +191,9 @@ void new_room(MainWindow& window) {
     face_wall_a(window, *size);
     const QLocale locale;
     tell(window,
-         MainWindow::tr("Room built, %1 × %2 m and %3 m high, with walls A to D; you face "
-                        "wall A. It stays dark until a light is added: Works > Add "
-                        "painting… or Add sample painting, then Lights > Add spot")
+         MainWindow::tr("Room built, %1 × %2 m, %3 m high; you face wall A. It is dark until "
+                        "lit: Works > Add painting… or Add sample painting, then Lights > Add "
+                        "spot")
              .arg(locale.toString(size->width_m, 'f', 2), locale.toString(size->depth_m, 'f', 2),
                   locale.toString(size->height_m, 'f', 2)));
 }
@@ -393,7 +393,8 @@ void add_spot(MainWindow& window, const std::optional<doc::Uuid>& hung_last) {
     const std::optional<doc::Uuid> exhibit = painting_to_light(document, hung_last);
     if (!exhibit) {
         warn(window, MainWindow::tr("Cannot add a spot"),
-             MainWindow::tr("Add a painting first: Add spot lights the painting added last."));
+             MainWindow::tr("Hang a painting first: Works > Add painting… or Add sample painting. "
+                            "Add spot lights the painting hung last."));
         return;
     }
     const doc::Work* work = document.find_work(document.find_entity(*exhibit)->exhibit->work);
@@ -434,7 +435,7 @@ void register_skeleton_commands(MainWindow& window) {
     QMenu* lights_menu = window.add_menu(MainWindow::tr("&Lights"), lights_menu_order);
     QAction* add_spot_item = window.add_menu_item(lights_menu, 0, MainWindow::tr("Add &spot"));
     add_spot_item->setStatusTip(
-        MainWindow::tr("Puts a spot on a ceiling track and aims it at the painting added last, "
+        MainWindow::tr("Puts a spot on a ceiling track and aims it at the painting hung last, "
                        "30° from vertical (the Canadian Conservation Institute's rule)"));
     // The exhibit hung last in this run, for Add spot (painting_to_light checks it is still
     // there): whichever change added it, Add painting, Works > Add sample painting (another
