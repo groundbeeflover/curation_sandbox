@@ -653,6 +653,39 @@ TEST_CASE("AC2: write_png maps black to 0 and far highlights to white", "[core][
     }
 }
 
+TEST_CASE("write_png shows an infinite channel, or one that overflows a float once exposed, as "
+          "white",
+          "[core][image_io]") {
+    // pbr_neutral takes +inf as the largest finite value, whose limit is white (#181); before, an
+    // infinite channel gave NaN, stored as 0. At EV100 -10 the exposure scale is about 853, so the
+    // largest float overflows to +inf in write_png's float pipeline and must give white too.
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    constexpr float largest = std::numeric_limits<float>::max();
+    for (const double ev100 : {8.0, -10.0}) {
+        INFO("EV100 " << ev100);
+        cs::Image image(3, 1);
+        image.at(0, 0) = {inf, 0.5f, 0.2f};
+        image.at(1, 0) = {inf, inf, inf};
+        image.at(2, 0) = {largest, 0.0f, 0.0f};
+        const TempFile file("cs_core_image_io_png_infinite.png");
+        cs::write_png(image, file.path(), ev100);
+
+        int w = 0;
+        int h = 0;
+        int n = 0;
+        const std::unique_ptr<unsigned char, StbiFree> data(
+            stbi_load(file.path().string().c_str(), &w, &h, &n, 0));
+        REQUIRE(data != nullptr);
+        REQUIRE(w == 3);
+        REQUIRE(h == 1);
+        REQUIRE(n == 3);
+        for (int i = 0; i < 9; ++i) {
+            INFO("pixel " << i / 3 << ", channel " << i % 3);
+            CHECK(data.get()[i] == 255);
+        }
+    }
+}
+
 TEST_CASE("write_png throws std::runtime_error when the file cannot be written",
           "[core][image_io]") {
     const cs::Image image(2, 2);

@@ -19,13 +19,14 @@ public float exposure_scale(float ev100) {
     return 1.0 / (ev100_saturation_factor * exp2(ev100));
 }
 
-// c if it is above 0, else 0, NaN included, as libs/core's max(0, c); and +inf as the largest
-// float. Decided on the bits, as integers: without SignedZeroInfNanPreserve, Vulkan lets a driver
-// assume that no float is NaN or infinite, so float comparisons might let one through. The floats
-// above 0 are the bit patterns 1 to 0x7f7fffff, then +inf; -0, negatives and NaN wrap or lie
-// beyond. An infinite channel would make pbr_neutral NaN (inf * 0), which the display shows as
-// 0; the largest float gives white, its limit. Radiance exposed in float overflows to +inf where
-// libs/core's double does not (1e9 nits at EV100 -100), and both then show white.
+// c if it is above 0, else 0, NaN included; and +inf as the largest float: libs/core's pbr_neutral
+// clamps its channels the same way. Decided on the bits, as integers: without
+// SignedZeroInfNanPreserve, Vulkan lets a driver assume that no float is NaN or infinite, so float
+// comparisons might let one through. The floats above 0 are the bit patterns 1 to 0x7f7fffff, then
+// +inf; -0, negatives and NaN wrap or lie beyond. An infinite channel would make the reference's
+// curve NaN (inf * 0), which the display shows as 0; the largest float gives white, its limit.
+// Radiance exposed in float overflows to +inf where libs/core's double does not (1e9 nits at
+// EV100 -100), and both then show white.
 float positive_or_zero(float c) {
     const uint bits = asuint(c);
     return bits - 1u < 0x7f800000u ? asfloat(min(bits, 0x7f7fffffu)) : 0.0;
