@@ -35,7 +35,25 @@ std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::Wall
     return {in_plan(geom::WallFace::a, mesh.face_a), in_plan(geom::WallFace::b, mesh.face_b)};
 }
 
-geom::Mesh thresholds(const geom::Wall& wall) {
+namespace {
+
+// Whether the point is inside the outline, by the even-odd rule.
+bool inside(std::span<const glm::dvec2> outline_m, glm::dvec2 p_m) {
+    bool in = false;
+    for (std::size_t i = 0, j = outline_m.size() - 1; i < outline_m.size(); j = i++) {
+        const glm::dvec2 a = outline_m[i];
+        const glm::dvec2 b = outline_m[j];
+        if ((a.y > p_m.y) != (b.y > p_m.y) &&
+            p_m.x < a.x + (p_m.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+            in = !in;
+        }
+    }
+    return in;
+}
+
+} // namespace
+
+geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::dvec2>> floors) {
     geom::Mesh mesh;
     const glm::dvec2 along = glm::normalize(wall.end_m - wall.start_m);
     const glm::dvec2 half_across = glm::dvec2(-along.y, along.x) * (0.5 * wall.thickness_m);
@@ -45,6 +63,12 @@ geom::Mesh thresholds(const geom::Wall& wall) {
         }
         const glm::dvec2 near = wall.start_m + along * opening.offset_m;
         const glm::dvec2 far = near + along * opening.width_m;
+        const glm::dvec2 middle = 0.5 * (near + far);
+        if (std::ranges::any_of(floors, [&](const auto& floor) {
+                return !floor.empty() && inside(floor, middle);
+            })) {
+            continue;
+        }
         // Anticlockwise seen from above: along the wall on face B's side, back on face A's.
         const auto first = static_cast<std::uint32_t>(mesh.positions.size());
         for (const glm::dvec2 corner :

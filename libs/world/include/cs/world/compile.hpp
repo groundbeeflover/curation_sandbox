@@ -10,9 +10,10 @@
 //   ends are equal are joined), standing on z = 0, with the Openings that name it cut through.
 //   Two Part::wall instances, both with the identity transform: first face A with the reveals,
 //   ends, top and bottom, and a threshold at z = 0 under each opening that reaches the floor (so
-//   that the floor is whole through a doorway), in the material of finish_a; then face B, in the
-//   material of finish_b. A wall geom cannot build draws nothing and gets a problem naming it by
-//   its label.
+//   that the floor is whole through a doorway; none where a room's floor at z = 0 already runs
+//   under the opening, as under a free-standing wall), in the material of finish_a; then face B, in
+//   the material of finish_b. A wall geom cannot build draws nothing and gets a problem naming it
+//   by its label.
 // - An Opening: cut through its wall. One whose wall is not a Wall gets a problem.
 // - A Room: Part::room instances with the identity transform, in this order: its floor
 //   (geom::room_floor, in the floor finish), its ceiling (geom::room_ceiling, in the ceiling

@@ -266,13 +266,23 @@ class Compiler {
                 problem(id, "the opening's wall is not a wall of the document: it is left out");
             } // else its wall is out of reach, with a problem
         }
+        // The floors at z = 0, which run under a free-standing wall's openings.
+        std::vector<std::vector<glm::dvec2>> floors;
+        for (const auto& [id, entity] : document_.entities()) {
+            if (entity.room && entity.room->floor_height_m == 0.0) {
+                auto& floor = floors.emplace_back();
+                for (const doc::Vec2& p : entity.room->outline_m) {
+                    floor.push_back(to_glm(p));
+                }
+            }
+        }
         std::vector<geom::BuiltWall> built = geom::wall_meshes(walls);
         for (std::size_t i = 0; i < walls.size(); ++i) {
             if (built[i].mesh) {
                 const auto faces = detail::faces_in_plan(walls[i], *built[i].mesh);
                 faces_.insert(faces_.end(), faces.begin(), faces.end());
                 // Drawn with the reveals, in face A's finish (compile.hpp).
-                geom::append(built[i].mesh->reveals, detail::thresholds(walls[i]));
+                geom::append(built[i].mesh->reveals, detail::thresholds(walls[i], floors));
             }
             built_walls_.emplace(ids[i], std::move(built[i]));
         }

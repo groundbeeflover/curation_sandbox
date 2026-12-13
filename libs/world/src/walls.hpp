@@ -33,8 +33,10 @@ std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::Wall
 // The thresholds of the wall's openings that reach the floor (a sill within 1e-9 m of it, as
 // geom takes it): for each, a rectangle at z = 0 from face to face across the opening's width,
 // facing up, with UVs (x, y) in metres. Without them the floors of the rooms on either side stop
-// at the wall's faces and leave a hole under the doorway.
-geom::Mesh thresholds(const geom::Wall& wall);
+// at the wall's faces and leave a hole under the doorway. An opening whose middle lies inside one
+// of `floors` (outlines of floors at z = 0) has none: that floor runs under it already, as under
+// a free-standing wall in a room.
+geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::dvec2>> floors);
 
 // A room's outline with its sides cut where wall faces begin or end along them, and for each
 // side of the result whether a face stands for it: it lies on the face (within

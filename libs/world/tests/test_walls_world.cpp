@@ -845,6 +845,32 @@ TEST_CASE("rooms (AC1): a side is cut where wall faces begin and end along it, e
     }
 }
 
+TEST_CASE("walls: an opening that reaches the floor has a threshold only where no room's floor "
+          "runs under it",
+          "[world][accuracy]") {
+    // A screen 2 m long, 0.2 m thick and 2 m high inside the skeleton's gallery, with a passage
+    // 1 x 1.8 m through it. The gallery's floor already runs under the passage, so the screen has
+    // no threshold there: face A's instance is geom's surfaces and nothing more.
+    auto data = skeleton_data();
+    data.entities.emplace(uuid(screen_text),
+                          wall_entity("Screen", {2.0, 2.0}, {4.0, 2.0}, 2.0, 0.2));
+    data.entities.emplace(uuid(opening_text), opening_entity(screen_text, 0.5, 1.0, 1.8, 0.0,
+                                                             doc::OpeningKind::passage));
+    SECTION("inside the gallery: none") {
+        const World world = compile(accepted(data));
+        check_well_formed(world);
+        CHECK(world.problems.empty());
+        check_wall_against_geom(world, id(screen_text), geom_walls(data).at(uuid(screen_text)));
+    }
+    SECTION("with no room: 1 x 0.2 m") {
+        data.entities.erase(uuid(gallery_text));
+        const World world = compile(accepted(data));
+        check_well_formed(world);
+        check_wall_against_geom(world, id(screen_text), geom_walls(data).at(uuid(screen_text)),
+                                0.2);
+    }
+}
+
 TEST_CASE("rooms: an outline that crosses itself gets its walls only, with a problem",
           "[world][accuracy]") {
     // A bow tie whose sides (0, 0)-(4, 4) and (4, 0)-(0, 2) cross at (4/3, 4/3). The loader
