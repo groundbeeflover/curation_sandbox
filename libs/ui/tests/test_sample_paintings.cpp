@@ -883,9 +883,11 @@ TEST_CASE("Sample paintings: the Works menu has Add sample painting after Add pa
 // "“Title”, Artist (H × W cm)" (the contract); the [ui] criterion: "the submenu lists it". The test
 // folder's manifests from the smallest long side: test-sample (400 x 300 mm), then missing-sample
 // (300 x 500 mm), though its file name comes first. Each item holds its sample's id as its data.
-// Reading the folders again (aboutToShow) lists the same items, not each twice.
-TEST_CASE("Sample paintings: the submenu lists each manifest as '“Title”, Artist (H x W cm)', the "
-          "smallest first, with its id as the item's data",
+// Reading the folders again (aboutToShow) lists the same items, not each twice. The name is ASCII:
+// on Windows, CTest hands it to the test program in the ANSI code page, where curly quotes become
+// '?' and the name then matches no test.
+TEST_CASE("Sample paintings: the submenu lists each manifest as 'Title, Artist (H x W cm)', the "
+          "title in curly quotes, the smallest first, with its id as the item's data",
           "[ui]") {
     cs::ui::test::require_offscreen();
     MainWindow window;
