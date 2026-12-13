@@ -16,15 +16,17 @@
 #include <cs/geom/walls.hpp>
 
 #include <glm/geometric.hpp>
-#include <glm/gtc/matrix_transform.hpp>
+#include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -230,7 +232,8 @@ class Compiler {
 
     // Builds every wall within reach, with its openings, joined to the others (compile.hpp).
     void build_walls() {
-        std::map<doc::Uuid, geom::Wall> walls; // in the order of ids
+        std::vector<doc::Uuid> ids; // in the order of ids, as the entities are
+        std::vector<geom::Wall> walls;
         for (const auto& [id, entity] : document_.entities()) {
             if (!entity.wall) {
                 continue;
@@ -240,11 +243,12 @@ class Compiler {
             reach.add(*entity.wall);
             if (within_extent(id, reach, "the wall")) {
                 const doc::Wall& wall = *entity.wall;
-                walls.emplace(id, geom::Wall{to_glm(wall.start_m),
-                                             to_glm(wall.end_m),
-                                             wall.height_m,
-                                             wall.thickness_m,
-                                             {}});
+                ids.push_back(id);
+                walls.push_back({to_glm(wall.start_m),
+                                 to_glm(wall.end_m),
+                                 wall.height_m,
+                                 wall.thickness_m,
+                                 {}});
             }
         }
         for (const auto& [id, entity] : document_.entities()) {
@@ -252,29 +256,24 @@ class Compiler {
                 continue;
             }
             const doc::Opening& opening = *entity.opening;
+            const auto at = std::ranges::lower_bound(ids, opening.wall);
+            if (at != ids.end() && *at == opening.wall) {
+                walls[static_cast<std::size_t>(at - ids.begin())].openings.push_back(
+                    {opening.offset_m, opening.width_m, opening.sill_m, opening.height_m});
+                continue;
+            }
             const doc::Entity* wall = document_.find_entity(opening.wall);
             if (wall == nullptr || !wall->wall) {
                 problem(id, "the opening's wall is not a wall of the document: it is left out");
-                continue;
-            }
-            if (const auto it = walls.find(opening.wall); it != walls.end()) {
-                it->second.openings.push_back(
-                    {opening.offset_m, opening.width_m, opening.sill_m, opening.height_m});
-            }
+            } // else its wall is out of reach, with a problem
         }
-        std::vector<geom::Wall> in_order;
-        in_order.reserve(walls.size());
-        for (const auto& [id, wall] : walls) {
-            in_order.push_back(wall);
-        }
-        std::vector<geom::BuiltWall> built = geom::wall_meshes(in_order);
-        auto next = built.begin();
-        for (const auto& [id, wall] : walls) {
-            if (next->mesh) {
-                const auto faces = detail::faces_in_plan(wall, *next->mesh);
+        std::vector<geom::BuiltWall> built = geom::wall_meshes(walls);
+        for (std::size_t i = 0; i < walls.size(); ++i) {
+            if (built[i].mesh) {
+                const auto faces = detail::faces_in_plan(walls[i], *built[i].mesh);
                 faces_.insert(faces_.end(), faces.begin(), faces.end());
             }
-            built_walls_.emplace(id, std::move(*next++));
+            built_walls_.emplace(ids[i], std::move(built[i]));
         }
     }
 
@@ -287,14 +286,16 @@ class Compiler {
             problem(id, wall_name(wall) + " cannot be built: " + built->second.problem);
             return;
         }
-        geom::WallMesh& mesh = *built->second.mesh;
+        geom::WallMesh mesh = *std::exchange(built->second.mesh, std::nullopt);
         // Face A takes the surfaces between the faces too: the reveals, ends, top and bottom.
-        geom::Mesh face_b = std::move(mesh.face_b);
-        mesh.face_b = {};
-        add_instance(id, Part::wall, geom::whole(mesh),
+        geom::Mesh face_a = std::move(mesh.face_a);
+        for (const geom::Mesh* part : {&mesh.reveals, &mesh.ends, &mesh.top, &mesh.bottom}) {
+            geom::append(face_a, *part);
+        }
+        add_instance(id, Part::wall, std::move(face_a),
                      finish_material(id, wall.finish_a, "face A of " + wall_name(wall)),
                      glm::dmat4(1.0));
-        add_instance(id, Part::wall, std::move(face_b),
+        add_instance(id, Part::wall, std::move(mesh.face_b),
                      finish_material(id, wall.finish_b, "face B of " + wall_name(wall)),
                      glm::dmat4(1.0));
     }
@@ -313,43 +314,39 @@ class Compiler {
         for (const doc::Vec2& p : room.outline_m) {
             outline.push_back(to_glm(p));
         }
+        // A side on a wall's face is the wall's to draw.
+        const std::size_t sides = outline.size();
+        const auto on_wall = std::make_unique<bool[]>(sides);
+        bool any_on_wall = false;
+        for (std::size_t i = 0; i < sides; ++i) {
+            on_wall[i] = detail::lies_on_a_face(faces_, outline[i], outline[(i + 1) % sides]);
+            any_on_wall = any_on_wall || on_wall[i];
+        }
         geom::Mesh walls;
         try {
-            walls = geom::room_walls(outline, room.floor_height_m, room.ceiling_height_m);
+            walls = geom::room_walls(outline, room.floor_height_m, room.ceiling_height_m,
+                                     std::span<const bool>(on_wall.get(), sides));
         } catch (const std::logic_error& error) {
             problem(id, std::string("the room cannot be built: ") + error.what());
             return;
         }
-        geom::Mesh floor;
-        geom::Mesh ceiling;
         try {
-            floor = geom::room_floor(outline, room.floor_height_m);
-            ceiling = geom::room_ceiling(outline, room.ceiling_height_m);
-        } catch (const std::logic_error& error) {
-            // room_walls accepted the outline, so the floor refuses it for crossing itself.
-            problem(id, std::string("the room is shown with its walls but no floor or ceiling: ") +
-                            error.what());
-        }
-        if (!floor.indices.empty()) {
+            geom::Mesh floor = geom::room_floor(outline, room.floor_height_m);
+            geom::Mesh ceiling = geom::room_ceiling(outline, room.ceiling_height_m);
             add_instance(id, Part::room, std::move(floor),
                          finish_material(id, room.floor_finish, "the room's floor"),
                          glm::dmat4(1.0));
             add_instance(id, Part::room, std::move(ceiling),
                          finish_material(id, room.ceiling_finish, "the room's ceiling"),
                          glm::dmat4(1.0));
+        } catch (const std::logic_error& error) {
+            // room_walls accepted the outline, so the floor refuses it for crossing itself.
+            problem(id, std::string("the room is shown with its walls but no floor or ceiling: ") +
+                            error.what());
         }
-        // A side on a wall's face is the wall's to draw.
-        std::vector<bool> on_wall(outline.size());
-        for (std::size_t i = 0; i < outline.size(); ++i) {
-            on_wall[i] =
-                detail::lies_on_a_face(faces_, outline[i], outline[(i + 1) % outline.size()]);
-        }
-        if (std::ranges::find(on_wall, true) != on_wall.end()) {
-            walls = detail::without_sides(walls, outline, on_wall);
-            if (room.floor_height_m != 0.0) {
-                problem(id, "the room's floor is not at z = 0, where its walls stand: the walls "
-                            "do not meet its floor and ceiling as they should");
-            }
+        if (any_on_wall && room.floor_height_m != 0.0) {
+            problem(id, "the room's floor is not at z = 0, where its walls stand: the walls "
+                        "do not meet its floor and ceiling as they should");
         }
         if (!walls.indices.empty()) {
             add_instance(id, Part::room, std::move(walls),

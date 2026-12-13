@@ -3,7 +3,7 @@
 #pragma once
 
 // Where walls and rooms meet in plan, for compile (compile.hpp): which of a room's sides lie on a
-// drawn wall's face, and the room's walls without them.
+// drawn wall's face.
 
 #include <cs/geom/mesh.hpp>
 #include <cs/geom/walls.hpp>
@@ -12,7 +12,6 @@
 
 #include <array>
 #include <span>
-#include <vector>
 
 namespace cs::world::detail {
 
@@ -31,11 +30,5 @@ std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::Wall
 // Whether the side from a to b lies on one of the faces: both ends within on_face_tolerance_m
 // (compile.hpp) of its line, and of its reach along it.
 bool lies_on_a_face(std::span<const FaceInPlan> faces, glm::dvec2 a_m, glm::dvec2 b_m);
-
-// geom::room_walls's mesh of `outline_m` without the sides i (from outline_m[i] to the next point)
-// for which drop[i] is true. Its triangles are told apart by their corners, which room_walls takes
-// from the outline bit for bit.
-geom::Mesh without_sides(const geom::Mesh& room_walls, std::span<const glm::dvec2> outline_m,
-                         const std::vector<bool>& drop);
 
 } // namespace cs::world::detail

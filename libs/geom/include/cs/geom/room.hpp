@@ -62,6 +62,11 @@ Mesh room_ceiling(std::span<const glm::dvec2> outline_m, double z_m);
 // Throws std::invalid_argument if the outline has fewer than 3 or more than max_outline_points
 // points, two neighbouring points are equal, a point or height is not finite, the outline has
 // no area (its signed area, by the shoelace formula, is 0), or the ceiling is not above the floor.
-Mesh room_walls(std::span<const glm::dvec2> outline_m, double floor_z_m, double ceiling_z_m);
+//
+// leave_out, when not empty, has one flag per side: side i, from outline_m[i] to the next point,
+// is left out where leave_out[i] is true, for a side another surface stands on (a wall's face).
+// Throws std::invalid_argument too if it is neither empty nor as long as the outline.
+Mesh room_walls(std::span<const glm::dvec2> outline_m, double floor_z_m, double ceiling_z_m,
+                std::span<const bool> leave_out = {});
 
 } // namespace cs::geom
