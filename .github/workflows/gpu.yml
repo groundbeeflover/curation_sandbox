@@ -7,18 +7,21 @@
 # - Linux, app (the debug preset with Qt, the ui module and the app): `ctest -L '^ui$'` on Qt's
 #   offscreen platform, then the app itself once with --screenshot, building only what they run;
 #   the screenshots are uploaded (M1-31);
-# - Windows, debug (MSVC): `ctest -L engine` and `ctest -L gpu`, the validation layer required,
-#   building only what they run.
+# - Windows, app (MSVC, the debug preset with Qt, the ui module and the app), built whole:
+#   `ctest -L engine`, `ctest -L gpu` and `ctest -L '^ui$'`, the validation layer required, then
+#   the app itself once with --screenshot; the screenshots are uploaded (M1-51).
 #
 # CS_REQUIRE_GPU=1 makes a missing device, or in a debug build a missing validation layer, a
-# failure rather than a skip. A golden test that fails, or skips for want of a reference for
-# lavapipe, leaves its images and its candidate reference in build/<preset>/golden-out/, which
-# each job uploads: references are taken from that artefact (tests/golden/README.md).
+# failure rather than a skip. A golden test with no reference for lavapipe fails too, naming the
+# file it looked for. A golden test that fails leaves its images and its candidate reference in
+# build/<preset>/golden-out/, which each job uploads: references are taken from that artefact
+# (tests/golden/README.md).
 #
-# The builds mirror ci.yml's jobs of the same compiler and preset, and the Linux jobs restore
-# ci.yml's vcpkg packages and compiler output without saving any: ci.yml's runs on main keep them
-# warm, so these jobs build almost nothing. ci.yml does not build the app, so the app job keeps
-# its compiler output in an entry of its own.
+# The builds mirror ci.yml's jobs of the same compiler and preset, and every job restores
+# ci.yml's vcpkg packages without saving any: ci.yml's runs on main keep them warm. The Linux
+# debug and release jobs also restore ci.yml's compiler output, so they build almost nothing.
+# ci.yml does not build the app, so the app jobs keep their compiler output in entries of their
+# own, saved by runs on main only.
 name: GPU
 
 on:
@@ -26,10 +29,12 @@ on:
     branches: [main]
   pull_request:
 
-# A newer push to the same pull request cancels the older run.
+# A newer push to the same pull request cancels the older run. Runs on main wait for each other
+# instead, as in ci.yml: a merge that cancelled main's run would throw away the app jobs' compiler
+# output before it was saved.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -166,7 +171,8 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends libwayland-dev wayland-protocols
 
       # As ci.yml's vcpkg step: the runner's vcpkg moved to the manifest's builtin-baseline, and
-      # vcpkg's binary cache in a directory restored from ci.yml's entry (never saved here).
+      # vcpkg's binary cache in a directory restored from ci.yml's entry (never saved here), whose
+      # key this one repeats exactly.
       - name: vcpkg
         id: vcpkg
         run: |
@@ -183,7 +189,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/vcpkg-archives
-          key: vcpkg-x64-linux-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'triplets/x64-linux.cmake') }}
+          key: vcpkg-x64-linux-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'triplets/x64-linux.cmake', 'triplets/post-portfile/**') }}
           restore-keys: vcpkg-x64-linux-
 
       # ci.yml's entry for the same compiler and preset, whose commands this build repeats. The
@@ -267,10 +273,18 @@ jobs:
           name: ui-out-linux
           path: build/app/ui-out/*.png
 
+  # The app preset built whole, so a change that breaks any part of it under MSVC fails here, and
+  # its tests run from that one build: the engine's in the debug CRT, the GPU's, and the UI's,
+  # whose lux tests load the release Embree that triplets/post-portfile/debug-dlls.cmake puts
+  # beside the debug DLLs.
   windows:
-    name: lavapipe (Windows, msvc, debug, -L engine, -L gpu)
+    name: lavapipe (Windows, msvc, app, -L engine, -L gpu, -L ^ui$)
     runs-on: windows-2022
     timeout-minutes: 45
+    env:
+      # The UI tests and the app's screenshot run headless; under CS_REQUIRE_GPU a UI test fails
+      # on any other platform.
+      QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -306,17 +320,23 @@ jobs:
             grep -q "$name" vulkaninfo.txt || { echo "::error::lavapipe or the layers lack $name"; exit 1; }
           done
 
-      # As ci.yml's vcpkg step, and its Windows packages restored (never saved here).
+      # Qt at the pin, as in the Linux app job, for MSVC. The action puts Qt's bin/ on PATH, where
+      # CMake finds Qt and the tests and the app find its DLLs, and sets QT_PLUGIN_PATH, where Qt
+      # finds the offscreen platform.
+      - name: Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+
+      # vcpkg's binary cache in a directory restored from ci.yml's Windows entry (never saved
+      # here), whose key this one repeats exactly. As in ci.yml, the vcpkg used is Visual
+      # Studio's, which the MSVC environment step puts in VCPKG_ROOT: ci.yml's vcpkg step says why.
       - name: vcpkg
         id: vcpkg
         shell: bash
         run: |
-          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-          baseline=$(sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/p' vcpkg.json)
-          test -n "$baseline" || { echo "no builtin-baseline in vcpkg.json"; exit 1; }
-          git -C "$VCPKG_INSTALLATION_ROOT" fetch --quiet origin "$baseline"
-          git -C "$VCPKG_INSTALLATION_ROOT" checkout --quiet --force --detach "$baseline"
-          cmd //c "$VCPKG_INSTALLATION_ROOT\\bootstrap-vcpkg.bat" -disableMetrics
           mkdir -p "$RUNNER_TEMP/vcpkg-archives"
           echo "VCPKG_BINARY_SOURCES=clear;files,$RUNNER_TEMP/vcpkg-archives,readwrite" >> "$GITHUB_ENV"
           echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
@@ -324,40 +344,40 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/vcpkg-archives
-          key: vcpkg-x64-windows-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'triplets/x64-windows.cmake') }}
+          key: vcpkg-x64-windows-${{ steps.vcpkg.outputs.image }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'triplets/x64-windows.cmake', 'triplets/post-portfile/**') }}
           restore-keys: vcpkg-x64-windows-
 
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      # ci.yml has no Windows debug job, so this cache is this job's own. ccache handles MSVC only
-      # when no PDB is written, so debug information goes into the objects (/Z7) instead.
+      # ci.yml has no Windows debug job, so this cache is this job's own, saved by runs on main
+      # only, as the Linux app job's. ccache handles MSVC only when no PDB is written, so debug
+      # information goes into the objects (/Z7) instead.
       - name: Compiler cache
         continue-on-error: true
         timeout-minutes: 5
         uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
         with:
-          key: windows-2022-msvc-debug-gpu
+          key: windows-2022-msvc-app
           max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
 
+      # The project's C is Linux only (cmake/CsQt.cmake), so CMAKE_CXX_COMPILER chooses the whole
+      # compiler. MSVC builds have no sanitizers (cmake/CsOptions.cmake).
       - name: Configure
         shell: bash
         run: |
           launcher=""
           if command -v ccache >/dev/null; then launcher="-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"; fi
-          cmake --preset debug -DCMAKE_CXX_COMPILER=cl -DVCPKG_TARGET_TRIPLET=x64-windows \
+          cmake --preset app -DCMAKE_CXX_COMPILER=cl -DVCPKG_TARGET_TRIPLET=x64-windows \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
             -DCS_WARNINGS_AS_ERRORS=ON $launcher
-      # Only what `-L engine` and `-L gpu` run: the engine's and the gpu module's tests, the
-      # integration tests, cs-render (its checks and the Standard tier's golden tests) and cs-bench
-      # (its device report and 10-frame run). CTest lists Catch2's tests by running their
-      # executables, so the others, which ci.yml builds and runs in release, are simply absent.
       - name: Build
         id: build
-        run: cmake --build --preset debug --target cs_gpu_tests cs_engine_tests cs_integration_tests cs-render cs-bench
+        run: cmake --build --preset app
 
       - name: Device report
-        run: ./build/debug/apps/cs-render/cs-render.exe --device-report
+        run: ./build/app/apps/cs-render/cs-render.exe --device-report
       # The CPU picks which of Embree's kernels run, and the runners differ: the MSVC debug crash
       # of M1-46 (#168) happened only on those with AVX-512.
       - name: CPU
@@ -369,20 +389,54 @@ jobs:
           $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
           "$($cpu.Name.Trim()), $($cpu.NumberOfLogicalProcessors) threads, AVX-512: $([Win32.Cpu]::IsProcessorFeaturePresent(41))"
 
-      # The engine in MSVC debug: the debug CRT, checked iterators and vcpkg's debug Embree, none
-      # of which ci.yml's release job runs.
+      # The engine in MSVC debug: the debug CRT and checked iterators, which ci.yml's release job
+      # does not run, with the release Embree.
       - name: Tests (-L engine)
-        run: ctest --preset debug -L engine --timeout 300
+        run: ctest --preset app -L engine --timeout 300
       # Every GPU test. The one that disables the validation layer through
       # VK_LOADER_LAYERS_DISABLE skips the parts that need it, as the loader ignores the variable
       # in the runner's elevated process (ADR 0010).
       - name: Tests (-L gpu)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ctest --preset debug -L gpu --timeout 120
+        run: ctest --preset app -L gpu --timeout 120
+      # lavapipe on Windows has no headless surface, which the UI tests do not need: on the
+      # offscreen platform the viewport draws into an image.
+      - name: Tests (-L ^ui$)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ctest --preset app -L '^ui$' --timeout 120
       - name: Upload golden-out
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: golden-out-windows-debug
+          name: golden-out-windows-app
           path: build/*/golden-out/
           if-no-files-found: ignore
+
+      # The app itself, with the Linux app job's two checks: the validation layer was on and
+      # reported nothing, and the viewport drew within 10 s (after which the app saves anyway).
+      # MSVC builds have no sanitizers, so the run needs none of the Linux job's settings for them.
+      - name: The app (--screenshot)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p build/app/ui-out
+          start_ms=$(date +%s%3N)
+          printed=$(./build/app/apps/curation/curation.exe tests/scenes/skeleton \
+            --screenshot build/app/ui-out/curation-skeleton.png) || { rc=$?; echo "$printed"; exit $rc; }
+          took_ms=$(( $(date +%s%3N) - start_ms ))
+          echo "$printed (after $took_ms ms)"
+          case "$printed" in
+            *"(validation: 0,"*) ;;
+            *) echo "::error::the app's validation layer was off or reported messages"; exit 1 ;;
+          esac
+          if [ "$took_ms" -ge 10000 ]; then
+            echo "::error::the app's viewport drew no frame within 10 s; the screenshot is what it showed"
+            exit 1
+          fi
+      # The screenshots of the UI tests and of the app: build/app/ui-out/*.png.
+      - name: Upload the screenshots
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-out-windows
+          path: build/app/ui-out/*.png
