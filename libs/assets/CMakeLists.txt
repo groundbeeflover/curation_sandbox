@@ -9,5 +9,6 @@ find_package(TIFF REQUIRED)
 find_package(lcms2 CONFIG REQUIRED)
 
 # Image import: TIFF (libtiff) and ICC profiles (Little CMS 2); PNG and JPEG through stb_image,
-# which comes with core. KTX-Software arrives in M4.
-cs_add_module(NAME assets DEPS core EXTERNAL TIFF::TIFF lcms2::lcms2)
+# whose target Stb::Stb libs/core makes. All private: no public header of assets names their
+# types. KTX-Software arrives in M4.
+cs_add_module(NAME assets DEPS core PRIVATE_EXTERNAL TIFF::TIFF lcms2::lcms2 Stb::Stb)

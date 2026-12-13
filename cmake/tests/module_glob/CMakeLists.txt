@@ -7,4 +7,13 @@ project(CsModuleGlobFixture LANGUAGES CXX)
 include("${CS_REPO_DIR}/cmake/CsOptions.cmake")
 include("${CS_REPO_DIR}/cmake/CsModule.cmake")
 
+add_subdirectory(third_party)
 cs_add_subdirectories("${PROJECT_SOURCE_DIR}/libs")
+
+# Every compiled module lists its public headers among its sources, so that AUTOMOC sees the
+# Q_OBJECT classes there.
+get_target_property(alpha_sources cs_alpha SOURCES)
+if(NOT "${PROJECT_SOURCE_DIR}/libs/alpha/include/cs/alpha/alpha.hpp" IN_LIST alpha_sources)
+    message(FATAL_ERROR "FAIL: cs_alpha's sources do not list its public header alpha.hpp: "
+        "${alpha_sources}")
+endif()

@@ -61,8 +61,10 @@ the policy of ADR 0009, so the owner decides it, in a pull request of its own.
 ## Libraries from vcpkg
 
 Manifest mode, pinned by the `builtin-baseline` in `vcpkg.json`. Modules link these through
-`cs_add_module(... EXTERNAL ...)` in `libs/<module>/CMakeLists.txt`; a module's external
-libraries are visible to the modules that declare it.
+`cs_add_module(... EXTERNAL ...)` or `cs_add_module(... PRIVATE_EXTERNAL ...)` in
+`libs/<module>/CMakeLists.txt`. Only a module's `EXTERNAL` libraries, whose types appear in its
+public headers, are visible to the modules that declare it; a module that includes any other
+library declares it itself.
 
 | Port | Version | Licence | Purpose | Module |
 | --- | --- | --- | --- | --- |

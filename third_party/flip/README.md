@@ -17,7 +17,7 @@ benchmarks use through `cs::core`'s image comparison. Vendored because it has no
 | `LICENSE` | `LICENSE` | `13b955078ffb4a3215757038ab2e5fcf0cc66349d0990faec9adba8ad034e578` |
 
 Both files are byte-identical to upstream: never edit them here. `CMakeLists.txt` is ours and
-defines the header-only target `flip::flip`, which `libs/core/CMakeLists.txt` adds and links.
+defines the header-only target `flip::flip`, which `libs/core/CMakeLists.txt` links.
 Code includes the header as `<FLIP.h>`; `FLIP_ENABLE_CUDA` stays undefined.
 
 To update: download both files at a new commit from

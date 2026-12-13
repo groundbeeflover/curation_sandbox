@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# cs_add_module(NAME <m> [DEPS <modules>...] [EXPORTS <modules>...] [EXTERNAL <targets>...])
+# cs_add_module(NAME <m> [DEPS <modules>...] [EXPORTS <modules>...] [EXTERNAL <targets>...]
+#               [PRIVATE_EXTERNAL <targets>...])
 #
 # The whole of libs/<m>/CMakeLists.txt. Everything is found by glob, so adding a file, or a
 # subdirectory such as src/commands/, never edits a CMake list:
 #
 #   libs/<m>/src/**/*.cpp       the library cs::<m> (target cs_<m>); src/ is also a private
 #                               include directory, for headers only the module uses
-#   libs/<m>/include/cs/<m>/    its public headers, included as <cs/<m>/...>
+#   libs/<m>/include/cs/<m>/    its public headers, included as <cs/<m>/...>; they are also
+#                               listed among the library's sources, so that AUTOMOC sees the
+#                               Q_OBJECT classes there
 #   libs/<m>/tests/**/*.cpp     the Catch2 executable cs_<m>_tests; tests/main.cpp, when it
 #                               exists, replaces Catch2's main
 #   libs/<m>/fuzz/*.cpp         with CS_FUZZ, one libFuzzer executable cs_<m>_fuzz_<file> each
@@ -22,8 +25,11 @@
 # modules' own private dependencies. Each must also be in DEPS. Everything else stays private:
 # a public header may use only exported modules and modules that its users declare themselves.
 #
-# EXTERNAL are third-party targets (glm::glm, Qt6::Widgets), linked PUBLIC, because a module's
-# headers may expose their types.
+# Third-party targets follow the same rule. EXTERNAL are those whose types appear in the module's
+# public headers (glm::glm, Qt6::Widgets): linked PUBLIC, so the module's users see them too.
+# PRIVATE_EXTERNAL are all the others (tinyexr in core, Embree in engine): linked PRIVATE, so
+# only the module and its tests and fuzzers see them. A module that includes a third-party header
+# declares that library itself, even when a module it uses links it too.
 #
 # A module with no sources yet becomes a header-only INTERFACE target, so the modules that
 # declare it still configure and link; it compiles nothing.
@@ -46,7 +52,7 @@ function(cs_add_subdirectories parent)
 endfunction()
 
 function(cs_add_module)
-    cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME" "DEPS;EXPORTS;EXTERNAL")
+    cmake_parse_arguments(PARSE_ARGV 0 arg "" "NAME" "DEPS;EXPORTS;EXTERNAL;PRIVATE_EXTERNAL")
     if(NOT arg_NAME)
         message(FATAL_ERROR "cs_add_module: NAME is required")
     endif()
@@ -77,24 +83,26 @@ function(cs_add_module)
 
     file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${dir}/src/*.cpp")
     if(sources)
-        add_library(${target} ${sources})
+        file(GLOB_RECURSE headers CONFIGURE_DEPENDS "${dir}/include/*.hpp")
+        add_library(${target} ${sources} ${headers})
         target_include_directories(${target} PUBLIC "${dir}/include" PRIVATE "${dir}/src")
         target_link_libraries(${target}
             PUBLIC ${arg_EXTERNAL} ${exports}
-            PRIVATE cs_options ${private_deps})
+            PRIVATE cs_options ${private_deps} ${arg_PRIVATE_EXTERNAL})
     else()
-        # Private DEPS are link-only, as a static library passes on its PRIVATE dependencies:
-        # consumers link them but do not see their headers. EXPORTS are passed on whole.
-        list(TRANSFORM private_deps REPLACE "^(.+)$" "$<LINK_ONLY:\\1>"
-            OUTPUT_VARIABLE link_only_deps)
+        # Private DEPS and PRIVATE_EXTERNAL are link-only, as a static library passes on its
+        # PRIVATE dependencies: consumers link them but do not see their headers. EXPORTS and
+        # EXTERNAL are passed on whole.
+        set(link_only ${private_deps} ${arg_PRIVATE_EXTERNAL})
+        list(TRANSFORM link_only REPLACE "^(.+)$" "$<LINK_ONLY:\\1>")
         add_library(${target} INTERFACE)
         target_include_directories(${target} INTERFACE "${dir}/include")
-        target_link_libraries(${target} INTERFACE ${arg_EXTERNAL} ${exports} ${link_only_deps})
+        target_link_libraries(${target} INTERFACE ${arg_EXTERNAL} ${exports} ${link_only})
     endif()
     add_library(cs::${name} ALIAS ${target})
 
-    # Tests and fuzzers see the same modules as the library they test.
-    set(links cs::${name} ${deps} cs_options)
+    # Tests and fuzzers see the same modules and third-party libraries as the library they test.
+    set(links cs::${name} ${deps} ${arg_PRIVATE_EXTERNAL} cs_options)
 
     if(CS_BUILD_TESTS)
         file(GLOB_RECURSE tests CONFIGURE_DEPENDS "${dir}/tests/*.cpp")
