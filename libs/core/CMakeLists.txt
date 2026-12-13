@@ -4,7 +4,8 @@ find_package(tinyexr CONFIG REQUIRED)
 
 # stb is header-only and its port defines no target, only the include directory, so the target is
 # made here. GLOBAL, so that every module that includes stb can declare it (assets for stb_image,
-# engine's tests for stb_image_write), and cmake/CsVcpkgPackages.cmake can check it.
+# engine's and the integration tests for stb_image_write), and cmake/CsVcpkgPackages.cmake can
+# check it.
 find_package(Stb REQUIRED)
 add_library(Stb::Stb INTERFACE IMPORTED GLOBAL)
 set_target_properties(Stb::Stb PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${Stb_INCLUDE_DIR}")

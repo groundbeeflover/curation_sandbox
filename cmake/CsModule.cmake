@@ -8,9 +8,9 @@
 #
 #   libs/<m>/src/**/*.cpp       the library cs::<m> (target cs_<m>); src/ is also a private
 #                               include directory, for headers only the module uses
-#   libs/<m>/include/cs/<m>/    its public headers, included as <cs/<m>/...>; they are also
-#                               listed among the library's sources, so that AUTOMOC sees the
-#                               Q_OBJECT classes there
+#   libs/<m>/include/cs/<m>/    its public headers, included as <cs/<m>/...>; a compiled
+#                               module also lists them among its sources, so that AUTOMOC sees
+#                               the Q_OBJECT classes there
 #   libs/<m>/tests/**/*.cpp     the Catch2 executable cs_<m>_tests; tests/main.cpp, when it
 #                               exists, replaces Catch2's main
 #   libs/<m>/fuzz/*.cpp         with CS_FUZZ, one libFuzzer executable cs_<m>_fuzz_<file> each
