@@ -56,14 +56,6 @@ bool inside(const std::vector<dvec2>& polygon, dvec2 p) {
     return in;
 }
 
-double perimeter(const std::vector<dvec2>& polygon) {
-    double length = 0.0;
-    for (std::size_t i = 0; i < polygon.size(); ++i) {
-        length += glm::length(polygon[(i + 1) % polygon.size()] - polygon[i]);
-    }
-    return length;
-}
-
 } // namespace
 
 TEST_CASE("problems: a framed work 7 mm wide compiles unframed, with one problem naming it",
@@ -92,8 +84,9 @@ TEST_CASE("problems: a framed work 7 mm wide compiles unframed, with one problem
     CHECK(world.problems.front().entity == id(chart_text));
     CHECK_FALSE(world.problems.front().reason.empty());
 
-    // The work is still shown, at its true size, without its frame.
-    CHECK(world.instances.size() == 2);
+    // The work is still shown, at its true size, without its frame: the gallery's floor and
+    // ceiling, two instances for each of the four walls, and the painting.
+    CHECK(world.instances.size() == 11);
     CHECK(instances_of(world, id(chart_text), Part::frame).empty());
     const geom::Mesh expected =
         geom::painting_quad(skeleton_face_a(), {.width_m = width_m, .height_m = height_m},
@@ -109,41 +102,60 @@ TEST_CASE("problems: a framed work 7 mm wide compiles unframed, with one problem
     CHECK_THAT(exhibit.visible.max_m, VecWithin(dvec2(width_m / 2.0, height_m / 2.0), tolerance_m));
 
     // Everything else is as in the skeleton.
-    CHECK(instances_of(world, id(gallery_text), Part::room).size() == 1);
+    CHECK(instances_of(world, id(gallery_text), Part::room).size() == 2);
     CHECK(world.lights.size() == 1);
     CHECK(world.cameras.size() == 1);
 }
 
-TEST_CASE("problems: a room whose outline is not an axis-aligned rectangle gets walls only, with "
-          "one problem naming it",
+TEST_CASE("problems: a room whose outline is not an axis-aligned rectangle gets a floor, a "
+          "ceiling and walls along the sides no wall covers, with no problem",
           "[world][accuracy]") {
-    // Until rooms of any shape get floors and ceilings (M2-01, M2-31), such a room is one quad per
-    // side of its outline, from floor to ceiling, facing in (compile.hpp).
+    // Rooms of any simple outline get floors and ceilings (M2-31, compile.hpp); a side lying on a
+    // skeleton wall's face gets no quad of its own. The skeleton's walls stand on the sides of the
+    // 6 x 4 m rectangle: face A of A on y = 0, of B on x = 6, of C on y = 4 and of D on x = 0.
     // Each outline is made whole in one expression: assigning initializer lists to one vector in
     // several sections sets off a false -Wstringop-overflow in GCC 16's release builds.
-    const auto outline_for = [](int shape) -> std::vector<dvec2> {
+    struct Shape {
+        std::vector<dvec2> outline;
+        double area_m2 = 0.0;       // by the shoelace formula
+        double free_length_m = 0.0; // of the sides on no wall's face
+        std::size_t free_sides = 0;
+    };
+    const auto shape_for = [](int shape) -> Shape {
         switch (shape) {
         case 0:
             // The skeleton's 6 x 4 m room less its corner beyond x = 3, y = 2, anticlockwise.
-            // Wall A and the chart on it stay on the outline's first side.
-            return {{0.0, 0.0}, {6.0, 0.0}, {6.0, 2.0}, {3.0, 2.0}, {3.0, 4.0}, {0.0, 4.0}};
+            // Wall A and the chart on it stay on the outline's first side. Area 24 - 6 = 18 m^2;
+            // the sides (6, 2)-(3, 2) and (3, 2)-(3, 4), 3 + 2 m, lie on no wall.
+            return {{{0.0, 0.0}, {6.0, 0.0}, {6.0, 2.0}, {3.0, 2.0}, {3.0, 4.0}, {0.0, 4.0}},
+                    18.0,
+                    5.0,
+                    2};
         case 1:
-            return {{3.0, 0.0}, {5.0, 2.0}, {3.0, 4.0}, {1.0, 2.0}};
+            // A square turned 45 degrees, its diagonals 4 m: area 8 m^2, no side on a wall, each
+            // 2 sqrt(2) m long.
+            return {{{3.0, 0.0}, {5.0, 2.0}, {3.0, 4.0}, {1.0, 2.0}},
+                    8.0,
+                    4.0 * 2.0 * std::numbers::sqrt2,
+                    4};
         default:
-            return {{0.0, 0.0}, {6.0, 0.0}, {0.0, 4.0}};
+            // A right triangle on walls A and D: area 12 m^2; its hypotenuse, sqrt(52) m, lies
+            // on no wall.
+            return {{{0.0, 0.0}, {6.0, 0.0}, {0.0, 4.0}}, 12.0, std::sqrt(52.0), 1};
         }
     };
-    int shape = 0;
+    int index = 0;
     SECTION("L-shaped") {
-        shape = 0;
+        index = 0;
     }
     SECTION("a square turned 45 degrees") {
-        shape = 1;
+        index = 1;
     }
     SECTION("a triangle") {
-        shape = 2;
+        index = 2;
     }
-    const std::vector<dvec2> outline = outline_for(shape);
+    const Shape shape = shape_for(index);
+    const std::vector<dvec2>& outline = shape.outline;
 
     auto data = skeleton_data();
     auto& room = entity(data, gallery_text).room;
@@ -157,25 +169,32 @@ TEST_CASE("problems: a room whose outline is not an axis-aligned rectangle gets 
     World world;
     REQUIRE_NOTHROW(world = compile(document));
     check_well_formed(world);
+    CHECK(world.problems.empty());
 
-    REQUIRE(world.problems.size() == 1);
-    CHECK(world.problems.front().entity == id(gallery_text));
-    CHECK_FALSE(world.problems.front().reason.empty());
+    // Floor, ceiling and walls, in that order, each with the default wall finish.
+    const auto instances = instances_of(world, id(gallery_text), Part::room);
+    REQUIRE(instances.size() == 3);
+    for (const auto i : instances) {
+        const auto* lambert = std::get_if<LambertMaterial>(&material_of(world, world.instances[i]));
+        REQUIRE(lambert != nullptr);
+        CHECK_THAT(lambert->albedo, VecWithin(dvec3(default_wall_albedo), 0.0));
+    }
+    const geom::Mesh floor = in_world(world, world.instances[instances[0]]);
+    const geom::Mesh ceiling = in_world(world, world.instances[instances[1]]);
+    CHECK_THAT(geom::area(floor), WithinRel(shape.area_m2, 1e-9));
+    CHECK_THAT(geom::area(ceiling), WithinRel(shape.area_m2, 1e-9));
+    CHECK_THAT(bounds(floor).max.z, WithinAbs(0.0, tolerance_m));
+    CHECK_THAT(bounds(ceiling).min.z, WithinAbs(3.5, tolerance_m));
 
-    const Instance& instance = the_instance(world, id(gallery_text), Part::room);
-    const auto* lambert = std::get_if<LambertMaterial>(&material_of(world, instance));
-    REQUIRE(lambert != nullptr);
-    CHECK_THAT(lambert->albedo, VecWithin(dvec3(default_wall_albedo), 0.0));
-
-    const geom::Mesh walls = in_world(world, instance);
+    const geom::Mesh walls = in_world(world, world.instances[instances[2]]);
     REQUIRE(walls.normals.size() == walls.positions.size());
     REQUIRE_FALSE(walls.indices.empty());
 
-    // One quad, two triangles, per side.
-    CHECK(walls.indices.size() == 6 * outline.size());
+    // One quad, two triangles, per side on no wall.
+    CHECK(walls.indices.size() == 6 * shape.free_sides);
 
-    // No floor, no ceiling: every normal is horizontal (to the unit tolerance), and the area is
-    // the perimeter times the height, 3.5 m. For the L, 20 x 3.5 = 70 m^2.
+    // Every normal is horizontal (to the unit tolerance), and the area is the free sides' length
+    // times the height, 3.5 m. For the L, 5 x 3.5 = 17.5 m^2.
     std::size_t not_horizontal = 0;
     for (const auto& n : walls.normals) {
         if (!(std::abs(n.z) <= unit_tolerance)) {
@@ -183,7 +202,7 @@ TEST_CASE("problems: a room whose outline is not an axis-aligned rectangle gets 
         }
     }
     CHECK(not_horizontal == 0);
-    CHECK_THAT(geom::area(walls), WithinRel(perimeter(outline) * 3.5, 1e-9));
+    CHECK_THAT(geom::area(walls), WithinRel(shape.free_length_m * 3.5, 1e-9));
 
     const Box box = bounds(walls);
     CHECK_THAT(box.min.z, WithinAbs(0.0, tolerance_m));
@@ -231,8 +250,9 @@ TEST_CASE("problems: a luminaire aimed at its own position is left out, with one
     CHECK(world.problems.front().entity == id(spot_text));
     CHECK_FALSE(world.problems.front().reason.empty());
 
-    // The rest of the scene is untouched.
-    CHECK(world.instances.size() == 3);
+    // The rest of the scene is untouched: the gallery's floor and ceiling, two instances for each
+    // of the four walls, the painting and the frame.
+    CHECK(world.instances.size() == 12);
     CHECK(world.exhibits.size() == 1);
     CHECK(world.cameras.size() == 1);
 }
@@ -257,17 +277,17 @@ TEST_CASE("problems: a frame colour brighter than white is shown white, with one
 
 TEST_CASE("problems: are ordered by entity id, whatever kind of entity they come from", "[world]") {
     // A second spot whose id sorts before the gallery's, aimed at its own position, and the
-    // gallery made L-shaped: one problem each, the spot's first.
+    // gallery's floor in a finish the project's library lacks: one problem each, the spot's first.
+    // Built in code: the loader will refuse the missing finish once #233 checks finish ids.
     constexpr std::string_view early_spot_text = "01a1cd0d-dc00-7000-8000-000000000000";
     auto data = skeleton_data();
     doc::Entity early_spot = entity(data, spot_text);
     early_spot.placement = doc::OnCeiling{.room = uuid(gallery_text), .position_m = {2.0, 2.0}};
     early_spot.luminaire->aim = doc::AimAtPoint{.point_m = {.x = 2.0, .y = 2.0, .z = 3.5}};
     data.entities.emplace(uuid(early_spot_text), early_spot);
-    entity(data, gallery_text).room->outline_m = {{0.0, 0.0}, {6.0, 0.0}, {6.0, 2.0},
-                                                  {3.0, 2.0}, {3.0, 4.0}, {0.0, 4.0}};
+    entity(data, gallery_text).room->floor_finish = "no-such-finish";
     World world;
-    REQUIRE_NOTHROW(world = compile(accepted(data)));
+    REQUIRE_NOTHROW(world = compile(doc::Document(data)));
 
     REQUIRE(world.problems.size() == 2);
     CHECK(world.problems[0].entity == id(early_spot_text));
@@ -451,17 +471,20 @@ TEST_CASE("problems: an exhibit whose work or wall is not in the document is lef
 
 TEST_CASE("problems: a work on a wall whose ends are one point cannot be hung", "[world]") {
     // geom::wall_face_frame refuses a wall of no length: it has no direction. The loader refuses
-    // it too; a document built in code is not checked.
+    // it too; a document built in code is not checked. geom::wall_meshes refuses the wall itself
+    // as well (M2-31), so wall A has a problem of its own, listed first by id (...03 before the
+    // chart's ...07). The spot aimed at the chart follows it with one of its own.
     auto data = skeleton_data();
     entity(data, wall_a_text).wall->end_m = entity(data, wall_a_text).wall->start_m;
     const doc::Document document(data);
     World world;
     REQUIRE_NOTHROW(world = compile(document));
     CHECK(world.exhibits.empty());
-    REQUIRE_FALSE(world.problems.empty());
-    CHECK(world.problems.front().entity == id(chart_text));
-    CAPTURE(world.problems.front().reason);
-    CHECK(world.problems.front().reason.find("cannot be hung") != std::string::npos);
+    REQUIRE(world.problems.size() >= 2);
+    CHECK(world.problems[0].entity == id(wall_a_text));
+    CHECK(world.problems[1].entity == id(chart_text));
+    CAPTURE(world.problems[1].reason);
+    CHECK(world.problems[1].reason.find("cannot be hung") != std::string::npos);
 }
 
 TEST_CASE("problems: a luminaire whose fixture type is not in the library is left out", "[world]") {
@@ -508,7 +531,7 @@ TEST_CASE("problems: a luminaire aimed at an entity with no position is left out
 
 TEST_CASE("problems: a room whose ceiling is not above its floor cannot be built", "[world]") {
     // The loader requires the ceiling above the floor; a document built in code is not checked.
-    // An outline that is not a rectangle goes to room_walls, which refuses it.
+    // geom::room_walls refuses it, and a room with no height is left out whole.
     auto data = skeleton_data();
     auto& room = *entity(data, gallery_text).room;
     room.outline_m = {{0.0, 0.0}, {6.0, 0.0}, {0.0, 4.0}};

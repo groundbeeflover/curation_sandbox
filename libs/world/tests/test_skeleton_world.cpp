@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The skeleton scene (tests/scenes/skeleton/) compiled into a render world (#61): its room, its
-// framed test chart, its spot and its viewpoint become three instances, one exhibit, one light and
-// one camera, with the numbers the scene's README gives.
+// The skeleton scene (tests/scenes/skeleton/) compiled into a render world (#61, #72): its room,
+// its four walls, its framed test chart, its spot and its viewpoint become twelve instances, one
+// exhibit, one light and one camera, with the numbers the scene's README gives.
 
 #include "world_checks.hpp"
 
@@ -58,14 +58,19 @@ dvec3 centroid(const std::vector<dvec3>& points) {
 
 } // namespace
 
-TEST_CASE("skeleton world: compiles with three instances, one exhibit, light and camera, and no "
+TEST_CASE("skeleton world: compiles with twelve instances, one exhibit, light and camera, and no "
           "problems",
           "[world]") {
     const World world = compile(skeleton());
     check_well_formed(world);
 
-    CHECK(world.instances.size() == 3);
-    CHECK(instances_of(world, id(gallery_text), Part::room).size() == 1);
+    // The gallery's floor and ceiling (its sides all lie on the walls' faces, so it has no walls
+    // of its own), two for each wall (compile.hpp), the painting and the frame.
+    CHECK(world.instances.size() == 12);
+    CHECK(instances_of(world, id(gallery_text), Part::room).size() == 2);
+    for (const auto text : {wall_a_text, wall_b_text, wall_c_text, wall_d_text}) {
+        CHECK(instances_of(world, id(text), Part::wall).size() == 2);
+    }
     CHECK(instances_of(world, id(chart_text), Part::painting).size() == 1);
     CHECK(instances_of(world, id(chart_text), Part::frame).size() == 1);
     CHECK(world.exhibits.size() == 1);
@@ -182,26 +187,42 @@ TEST_CASE("skeleton world: the frame is the default box frame hung like the char
     CHECK_THAT(lambert->albedo, VecWithin(dvec3(default_frame.albedo), 0.0));
 }
 
-TEST_CASE("skeleton world: the room is a closed box 6 x 4 x 3.5 m, Lambert 0.8, facing in",
+TEST_CASE("skeleton world: the room is its floor and ceiling, 6 x 4 m at z = 0 and 3.5 m, Lambert "
+          "0.8, facing in",
           "[world][accuracy]") {
+    // The gallery's sides are the four walls' faces A (README), so the room draws only its floor
+    // and ceiling, in that order, with the identity transform (compile.hpp).
     const World world = compile(skeleton());
-    const Instance& room = the_instance(world, id(gallery_text), Part::room);
-    const geom::Mesh actual = in_world(world, room);
+    const auto parts = instances_of(world, id(gallery_text), Part::room);
+    REQUIRE(parts.size() == 2);
+    const geom::Mesh floor = in_world(world, world.instances[parts[0]]);
+    const geom::Mesh ceiling = in_world(world, world.instances[parts[1]]);
 
-    const Box box = bounds(actual);
-    CHECK_THAT(box.min, VecWithin(dvec3(0.0, 0.0, 0.0), tolerance_m));
-    CHECK_THAT(box.max, VecWithin(dvec3(6.0, 4.0, 3.5), tolerance_m));
+    CHECK_THAT(bounds(floor).min, VecWithin(dvec3(0.0, 0.0, 0.0), tolerance_m));
+    CHECK_THAT(bounds(floor).max, VecWithin(dvec3(6.0, 4.0, 0.0), tolerance_m));
+    CHECK_THAT(bounds(ceiling).min, VecWithin(dvec3(0.0, 0.0, 3.5), tolerance_m));
+    CHECK_THAT(bounds(ceiling).max, VecWithin(dvec3(6.0, 4.0, 3.5), tolerance_m));
 
-    // Floor and ceiling 2 x 6 x 4 = 48, walls along x 2 x 6 x 3.5 = 42, along y 2 x 4 x 3.5 = 28:
-    // 118 m^2. Closed and facing in: volume -6 x 4 x 3.5 = -84 m^3 (geom/room.hpp). Sums of a few
-    // dozen products of order 10, so 1e-9 relative is far above rounding.
-    CHECK(geom::is_closed(actual));
-    CHECK_THAT(geom::area(actual), WithinRel(118.0, 1e-9));
-    CHECK_THAT(geom::volume(actual), WithinRel(-84.0, 1e-9));
+    // 6 x 4 = 24 m^2 each, the floor facing up and the ceiling down, into the room. Sums of a few
+    // products of order 10, so 1e-9 relative is far above rounding.
+    CHECK_THAT(geom::area(floor), WithinRel(24.0, 1e-9));
+    CHECK_THAT(geom::area(ceiling), WithinRel(24.0, 1e-9));
+    for (const auto& n : floor.normals) {
+        CHECK_THAT(n, VecWithin(dvec3(0.0, 0.0, 1.0), unit_tolerance));
+    }
+    for (const auto& n : ceiling.normals) {
+        CHECK_THAT(n, VecWithin(dvec3(0.0, 0.0, -1.0), unit_tolerance));
+    }
 
-    const auto* lambert = std::get_if<LambertMaterial>(&material_of(world, room));
-    REQUIRE(lambert != nullptr);
-    CHECK_THAT(lambert->albedo, VecWithin(dvec3(default_wall_albedo), 0.0));
+    // The project names no finishes: the default wall finish, matte white paint.
+    for (const auto i : parts) {
+        CHECK(world.instances[i].transform == glm::dmat4(1.0));
+        const auto* lambert = std::get_if<LambertMaterial>(&material_of(world, world.instances[i]));
+        REQUIRE(lambert != nullptr);
+        CHECK_THAT(lambert->albedo, VecWithin(dvec3(default_wall_albedo), 0.0));
+        CHECK(lambert->roughness == 1.0);
+        CHECK(lambert->metalness == 0.0);
+    }
     CHECK(default_wall_albedo == 0.8);
 }
 

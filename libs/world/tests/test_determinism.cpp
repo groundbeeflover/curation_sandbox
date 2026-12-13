@@ -146,11 +146,17 @@ TEST_CASE("ordering: instances, exhibits, lights and cameras are ordered by enti
     check_well_formed(world);
     CHECK(world.problems.empty());
 
-    // Instances by entity id, and within an entity by part (world.hpp: room, painting, frame).
-    const std::vector<Id> instance_entities = {id(early_exhibit_text), id(gallery_text),
-                                               id(chart_text), id(chart_text)};
-    const std::vector<Part> instance_parts = {Part::painting, Part::room, Part::painting,
-                                              Part::frame};
+    // Instances by entity id, and within an entity by part (world.hpp: room, wall, painting,
+    // frame): the early work's painting; the gallery's floor and ceiling; walls A to D, two each;
+    // the chart's painting and frame.
+    const std::vector<Id> instance_entities = {
+        id(early_exhibit_text), id(gallery_text), id(gallery_text), id(wall_a_text),
+        id(wall_a_text),        id(wall_b_text),  id(wall_b_text),  id(wall_c_text),
+        id(wall_c_text),        id(wall_d_text),  id(wall_d_text),  id(chart_text),
+        id(chart_text)};
+    const std::vector<Part> instance_parts = {
+        Part::painting, Part::room, Part::room, Part::wall, Part::wall,     Part::wall, Part::wall,
+        Part::wall,     Part::wall, Part::wall, Part::wall, Part::painting, Part::frame};
     REQUIRE(world.instances.size() == instance_entities.size());
     for (std::size_t i = 0; i < world.instances.size(); ++i) {
         INFO("instance " << i);
@@ -172,14 +178,22 @@ TEST_CASE("ordering: instances, exhibits, lights and cameras are ordered by enti
     CHECK(world.cameras[1].entity == std::optional<Id>(id(viewpoint_text)));
 }
 
-TEST_CASE("ordering: the skeleton's instances run room, painting, frame", "[world]") {
-    // The room's id (...02) sorts before the chart's (...07); the chart's painting before its
-    // frame.
+TEST_CASE("ordering: the skeleton's instances run room, walls, painting, frame", "[world]") {
+    // The room's id (...02) sorts before the walls' (...03 to ...06) and the chart's (...07); the
+    // room's floor before its ceiling, each wall's face A before its face B, and the chart's
+    // painting before its frame.
     const World world = compile(skeleton());
-    REQUIRE(world.instances.size() == 3);
+    REQUIRE(world.instances.size() == 12);
     CHECK(world.instances[0].part == Part::room);
-    CHECK(world.instances[1].part == Part::painting);
-    CHECK(world.instances[2].part == Part::frame);
+    CHECK(world.instances[1].part == Part::room);
+    for (std::size_t i = 2; i < 10; ++i) {
+        INFO("instance " << i);
+        CHECK(world.instances[i].part == Part::wall);
+    }
+    CHECK(world.instances[2].entity == id(wall_a_text));
+    CHECK(world.instances[9].entity == id(wall_d_text));
+    CHECK(world.instances[10].part == Part::painting);
+    CHECK(world.instances[11].part == Part::frame);
 }
 
 TEST_CASE("images: the world names images by asset hash and extension and loads none", "[world]") {

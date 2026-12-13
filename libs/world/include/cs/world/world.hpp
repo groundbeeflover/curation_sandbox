@@ -38,9 +38,13 @@ namespace cs::world {
 
 // ---- Materials -------------------------------------------------------------------------------
 
-// A matte surface: walls, floors, ceilings and frames until finishes arrive (M2-06, M2-31).
+// The surface of a wall, floor, ceiling or frame, from its finish (doc::Finish). The renderers
+// and the engine shade it as Lambertian, from its albedo alone, until the GGX lobes of milestone
+// 3 (E3.2) read its roughness and metalness, which are carried for them.
 struct LambertMaterial {
-    glm::dvec3 albedo{0.8};
+    glm::dvec3 albedo{0.8}; // linear, each channel in [0, 1]; for a metal, F0 (as doc::Finish)
+    double roughness = 1.0; // GGX perceptual, alpha = roughness^2 (as cs::material); 1: matte
+    double metalness = 0.0; // 0 to 1
     bool operator==(const LambertMaterial&) const = default;
 };
 
@@ -55,15 +59,25 @@ struct PaintingSurface {
 
 using Material = std::variant<LambertMaterial, PaintingSurface>;
 
-// The albedo of walls, floors and ceilings, until the project's finishes are read (M2-31): a
-// white gallery paint. [C]
+// The albedo of a wall face, floor or ceiling that names no finish (the document's "default
+// finish"), with LambertMaterial's other defaults: a white gallery paint. [C]
 inline constexpr double default_wall_albedo = 0.8;
+
+// A wall face, floor or ceiling whose finish is not in the project's library is shown with this
+// neutral grey, albedo and roughness, with a problem (compile.hpp). [C]
+inline constexpr double missing_finish_albedo = 0.5;
+inline constexpr double missing_finish_roughness = 0.5;
+
+// The base colour of a work with no photograph, shown as a placeholder card of its true size: a
+// mid grey, so that the light on it reads as on an average surface. [C]
+inline constexpr double placeholder_albedo = 0.5;
 
 // ---- Instances -------------------------------------------------------------------------------
 
 // What part of an entity an instance draws.
 enum class Part {
-    room,     // a room's walls, and its floor and ceiling when its outline allows (compile.hpp)
+    room,     // a room's floor, ceiling, and walls along sides no Wall covers (compile.hpp)
+    wall,     // a Wall's surfaces, its openings cut through it
     painting, // the face of a work
     frame,    // a work's frame
 };
@@ -106,6 +120,10 @@ struct Exhibit {
     // face_u and face_v): the frame's sight opening when the work is framed (geom::sight_opening),
     // the whole work when it is not.
     FaceRect visible;
+
+    // The work has no photograph: its painting instance is a grey placeholder card of the work's
+    // size, a PaintingSurface with no image and base colour placeholder_albedo.
+    bool placeholder = false;
 
     std::uint32_t painting_instance = 0;         // into World::instances
     std::optional<std::uint32_t> frame_instance; // absent: unframed

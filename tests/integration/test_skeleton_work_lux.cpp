@@ -383,7 +383,9 @@ TEST_CASE("render of the compiled skeleton: the wall reads less light when the c
                 const double sy = (1.0 - 2.0 * (y + dy) / h) * tan_half;
                 const dvec3 direction = glm::normalize(forward + sx * right + sy * up);
                 const auto hit = scene.intersect(camera.position_m, direction);
-                if (!hit || s.world.instances[hit->instance].part != world::Part::room) {
+                // The room's floor and ceiling, and the walls (M2-31): no work or frame.
+                const auto part = hit ? s.world.instances[hit->instance].part : world::Part::frame;
+                if (part != world::Part::room && part != world::Part::wall) {
                     return false;
                 }
             }

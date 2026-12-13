@@ -2,16 +2,18 @@
 
 #include <cs/world/compile.hpp>
 
-#include "room_walls.hpp"
+#include "walls.hpp"
 
 #include <cs/core/colour.hpp>
 #include <cs/doc/components.hpp>
 #include <cs/doc/document.hpp>
+#include <cs/doc/library.hpp>
 #include <cs/doc/work.hpp>
 #include <cs/geom/box_frame.hpp>
 #include <cs/geom/painting.hpp>
 #include <cs/geom/room.hpp>
 #include <cs/geom/wall_face.hpp>
+#include <cs/geom/walls.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -20,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -27,6 +30,7 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace cs::world {
 
@@ -63,40 +67,6 @@ geom::FaceFrame own_coordinates() {
     face.v = {0.0, 1.0, 0.0};
     face.normal = {0.0, 0.0, 1.0};
     return face;
-}
-
-// The outline's corners, (min, max), when it is an axis-aligned rectangle of positive area:
-// four distinct corners, each a corner of the bounding box, with sides along x or y.
-std::optional<std::pair<glm::dvec2, glm::dvec2>>
-axis_aligned_rectangle(const std::vector<doc::Vec2>& outline) {
-    if (outline.size() != 4) {
-        return std::nullopt;
-    }
-    glm::dvec2 lo = to_glm(outline[0]);
-    glm::dvec2 hi = lo;
-    for (const doc::Vec2& p : outline) {
-        lo = glm::min(lo, to_glm(p));
-        hi = glm::max(hi, to_glm(p));
-    }
-    if (!(hi.x > lo.x && hi.y > lo.y)) {
-        return std::nullopt;
-    }
-    for (std::size_t i = 0; i < 4; ++i) {
-        const doc::Vec2& p = outline[i];
-        const doc::Vec2& q = outline[(i + 1) % 4];
-        const bool at_corner = (p.x == lo.x || p.x == hi.x) && (p.y == lo.y || p.y == hi.y);
-        const bool along_one_axis = (p.x == q.x) != (p.y == q.y);
-        if (!at_corner || !along_one_axis) {
-            return std::nullopt;
-        }
-    }
-    // Opposite corners differ in both coordinates, so the four are distinct.
-    const bool distinct = outline[0].x != outline[2].x && outline[0].y != outline[2].y &&
-                          outline[1].x != outline[3].x && outline[1].y != outline[3].y;
-    if (!distinct) {
-        return std::nullopt;
-    }
-    return std::pair{lo, hi};
 }
 
 // The point distance_m along a polyline from its first point, and whether the polyline was
@@ -166,15 +136,16 @@ class Compiler {
     explicit Compiler(const doc::Document& document) : document_(document) {}
 
     World run() {
+        // Walls are built together, since their joints need every wall, and before rooms, whose
+        // sides on their faces they replace.
+        build_walls();
         // Lights aim at exhibits, so exhibits come first; each kind is in the order of ids.
         for (const auto& [id, entity] : document_.entities()) {
-            // Walls and tracks draw nothing (compile.hpp), but a curator should know of one
-            // that is out of reach: what hangs on it is left out too.
             if (entity.wall) {
-                Reach reach;
-                reach.add(*entity.wall);
-                within_extent(id, reach, "the wall");
+                add_wall(id, *entity.wall);
             }
+            // Tracks draw nothing (compile.hpp), but a curator should know of one that is out
+            // of reach: what hangs on it is left out too.
             if (entity.track) {
                 Reach reach;
                 reach.add(*entity.track);
@@ -237,6 +208,97 @@ class Compiler {
         return static_cast<std::uint32_t>(world_.instances.size() - 1);
     }
 
+    // The material of a face, floor or ceiling with this finish (compile.hpp); `what` names the
+    // surface in a problem: "face A of wall A".
+    LambertMaterial finish_material(const doc::Uuid& id,
+                                    const std::optional<doc::LibraryId>& finish,
+                                    std::string_view what) {
+        if (!finish) {
+            return LambertMaterial{glm::dvec3(default_wall_albedo)};
+        }
+        if (const doc::Finish* found = document_.library().find_finish(*finish)) {
+            return LambertMaterial{to_glm(found->albedo), found->roughness, found->metalness};
+        }
+        problem(id, "the finish \"" + *finish + "\" of " + std::string(what) +
+                        " is not in the project's library: it is shown neutral grey");
+        return LambertMaterial{glm::dvec3(missing_finish_albedo), missing_finish_roughness};
+    }
+
+    static std::string wall_name(const doc::Wall& wall) {
+        return wall.label.empty() ? std::string("the wall") : "wall " + wall.label;
+    }
+
+    // Builds every wall within reach, with its openings, joined to the others (compile.hpp).
+    void build_walls() {
+        std::map<doc::Uuid, geom::Wall> walls; // in the order of ids
+        for (const auto& [id, entity] : document_.entities()) {
+            if (!entity.wall) {
+                continue;
+            }
+            // One out of reach is left out of its joints too, as if it were not there.
+            Reach reach;
+            reach.add(*entity.wall);
+            if (within_extent(id, reach, "the wall")) {
+                const doc::Wall& wall = *entity.wall;
+                walls.emplace(id, geom::Wall{to_glm(wall.start_m),
+                                             to_glm(wall.end_m),
+                                             wall.height_m,
+                                             wall.thickness_m,
+                                             {}});
+            }
+        }
+        for (const auto& [id, entity] : document_.entities()) {
+            if (!entity.opening) {
+                continue;
+            }
+            const doc::Opening& opening = *entity.opening;
+            const doc::Entity* wall = document_.find_entity(opening.wall);
+            if (wall == nullptr || !wall->wall) {
+                problem(id, "the opening's wall is not a wall of the document: it is left out");
+                continue;
+            }
+            if (const auto it = walls.find(opening.wall); it != walls.end()) {
+                it->second.openings.push_back(
+                    {opening.offset_m, opening.width_m, opening.sill_m, opening.height_m});
+            }
+        }
+        std::vector<geom::Wall> in_order;
+        in_order.reserve(walls.size());
+        for (const auto& [id, wall] : walls) {
+            in_order.push_back(wall);
+        }
+        std::vector<geom::BuiltWall> built = geom::wall_meshes(in_order);
+        auto next = built.begin();
+        for (const auto& [id, wall] : walls) {
+            if (next->mesh) {
+                const auto faces = detail::faces_in_plan(wall, *next->mesh);
+                faces_.insert(faces_.end(), faces.begin(), faces.end());
+            }
+            built_walls_.emplace(id, std::move(*next++));
+        }
+    }
+
+    void add_wall(const doc::Uuid& id, const doc::Wall& wall) {
+        const auto built = built_walls_.find(id);
+        if (built == built_walls_.end()) {
+            return; // out of reach, with a problem
+        }
+        if (!built->second.mesh) {
+            problem(id, wall_name(wall) + " cannot be built: " + built->second.problem);
+            return;
+        }
+        geom::WallMesh& mesh = *built->second.mesh;
+        // Face A takes the surfaces between the faces too: the reveals, ends, top and bottom.
+        geom::Mesh face_b = std::move(mesh.face_b);
+        mesh.face_b = {};
+        add_instance(id, Part::wall, geom::whole(mesh),
+                     finish_material(id, wall.finish_a, "face A of " + wall_name(wall)),
+                     glm::dmat4(1.0));
+        add_instance(id, Part::wall, std::move(face_b),
+                     finish_material(id, wall.finish_b, "face B of " + wall_name(wall)),
+                     glm::dmat4(1.0));
+    }
+
     void add_room(const doc::Uuid& id, const doc::Room& room) {
         Reach reach;
         for (const doc::Vec2& p : room.outline_m) {
@@ -246,30 +308,52 @@ class Compiler {
         if (!within_extent(id, reach, "the room")) {
             return;
         }
-        const LambertMaterial walls{glm::dvec3(default_wall_albedo)};
-        const double height_m = room.ceiling_height_m - room.floor_height_m;
+        std::vector<glm::dvec2> outline;
+        outline.reserve(room.outline_m.size());
+        for (const doc::Vec2& p : room.outline_m) {
+            outline.push_back(to_glm(p));
+        }
+        geom::Mesh walls;
         try {
-            if (const auto rectangle = axis_aligned_rectangle(room.outline_m)) {
-                const auto [lo, hi] = *rectangle;
-                const glm::dmat4 transform =
-                    glm::translate(glm::dmat4(1.0), glm::dvec3(lo.x, lo.y, room.floor_height_m));
-                add_instance(id, Part::room, geom::room_mesh(hi.x - lo.x, hi.y - lo.y, height_m),
-                             walls, transform);
-                return;
-            }
-            std::vector<glm::dvec2> outline;
-            outline.reserve(room.outline_m.size());
-            for (const doc::Vec2& p : room.outline_m) {
-                outline.push_back(to_glm(p));
-            }
-            geom::Mesh mesh =
-                detail::room_walls(outline, room.floor_height_m, room.ceiling_height_m);
-            add_instance(id, Part::room, std::move(mesh), walls, glm::dmat4(1.0));
-            problem(id,
-                    "the room's outline is not an axis-aligned rectangle: it is shown with its "
-                    "walls but no floor or ceiling until rooms of any shape arrive (M2-01, M2-31)");
+            walls = geom::room_walls(outline, room.floor_height_m, room.ceiling_height_m);
         } catch (const std::logic_error& error) {
             problem(id, std::string("the room cannot be built: ") + error.what());
+            return;
+        }
+        geom::Mesh floor;
+        geom::Mesh ceiling;
+        try {
+            floor = geom::room_floor(outline, room.floor_height_m);
+            ceiling = geom::room_ceiling(outline, room.ceiling_height_m);
+        } catch (const std::logic_error& error) {
+            // room_walls accepted the outline, so the floor refuses it for crossing itself.
+            problem(id, std::string("the room is shown with its walls but no floor or ceiling: ") +
+                            error.what());
+        }
+        if (!floor.indices.empty()) {
+            add_instance(id, Part::room, std::move(floor),
+                         finish_material(id, room.floor_finish, "the room's floor"),
+                         glm::dmat4(1.0));
+            add_instance(id, Part::room, std::move(ceiling),
+                         finish_material(id, room.ceiling_finish, "the room's ceiling"),
+                         glm::dmat4(1.0));
+        }
+        // A side on a wall's face is the wall's to draw.
+        std::vector<bool> on_wall(outline.size());
+        for (std::size_t i = 0; i < outline.size(); ++i) {
+            on_wall[i] =
+                detail::lies_on_a_face(faces_, outline[i], outline[(i + 1) % outline.size()]);
+        }
+        if (std::ranges::find(on_wall, true) != on_wall.end()) {
+            walls = detail::without_sides(walls, outline, on_wall);
+            if (room.floor_height_m != 0.0) {
+                problem(id, "the room's floor is not at z = 0, where its walls stand: the walls "
+                            "do not meet its floor and ceiling as they should");
+            }
+        }
+        if (!walls.indices.empty()) {
+            add_instance(id, Part::room, std::move(walls),
+                         LambertMaterial{glm::dvec3(default_wall_albedo)}, glm::dmat4(1.0));
         }
     }
 
@@ -333,6 +417,7 @@ class Compiler {
         exhibit.face_v = glm::dvec3(transform[1]);
         exhibit.face_normal = glm::dvec3(transform[2]);
         exhibit.visible = {-exhibit.work_size_m / 2.0, exhibit.work_size_m / 2.0};
+        exhibit.placeholder = !work->image;
         exhibit.painting_instance = add_instance(id, Part::painting, std::move(face_mesh),
                                                  painting_surface(*work), transform);
 
@@ -357,6 +442,8 @@ class Compiler {
             work.material.coat_roughness.value_or(parameters.coat.roughness);
         if (work.image) {
             surface.image = AssetRef{work.image->sha256, work.image->extension};
+        } else {
+            parameters.base.color = glm::dvec3(placeholder_albedo);
         }
         return surface;
     }
@@ -602,6 +689,8 @@ class Compiler {
 
     const doc::Document& document_;
     World world_;
+    std::map<doc::Uuid, geom::BuiltWall> built_walls_; // the walls within reach, by id
+    std::vector<detail::FaceInPlan> faces_;            // the faces of the walls built
 };
 
 } // namespace

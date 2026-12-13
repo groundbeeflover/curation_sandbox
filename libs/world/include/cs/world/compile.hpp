@@ -5,19 +5,32 @@
 // Compiling the document into the render world (world.hpp), all at once. Incremental updates
 // from change lists arrive with M2-24.
 //
-// What each entity becomes, in milestone 1:
-// - A Room: one instance of its inside surfaces, Lambert albedo default_wall_albedo. When its
-//   outline is an axis-aligned rectangle these are geom::room_mesh's floor, ceiling and four
-//   walls; otherwise only the walls, one quad per side of the outline from floor to ceiling,
-//   facing in, and a problem, until rooms of any shape get floors and ceilings (M2-01, M2-31).
-// - A Wall: nothing drawn yet; works and fixtures hang on its faces. Its visible surfaces are the
-//   room's, whose sides lie on the walls' faces (tests/scenes/skeleton/README.md), until walls
-//   and openings are built (M2-31).
+// What each entity becomes:
+// - A Wall: its own mesh (geom::wall_meshes, called once with every wall, so that walls whose
+//   ends are equal are joined), standing on z = 0, with the Openings that name it cut through.
+//   Two Part::wall instances, both with the identity transform: first face A with the reveals,
+//   ends, top and bottom, in the material of finish_a; then face B, in the material of finish_b.
+//   A wall geom cannot build draws nothing and gets a problem naming it by its label.
+// - An Opening: cut through its wall. One whose wall is not a Wall gets a problem.
+// - A Room: Part::room instances with the identity transform, in this order: its floor
+//   (geom::room_floor, in the floor finish), its ceiling (geom::room_ceiling, in the ceiling
+//   finish) and its walls (geom::room_walls, in the default wall finish), without the sides that
+//   lie on a drawn wall's face (within on_face_tolerance_m of its plane and within its length),
+//   so that one surface is drawn where one is meant and a doorway is open. The walls' instance is
+//   left out when every side lies on a wall. A room whose outline crosses itself gets its walls
+//   only, with a problem. Walls stand on z = 0, so a room whose floor is elsewhere and has a side
+//   on a wall gets a problem.
+// - A finish: the material of a doc::Finish in the project's library, its linear albedo,
+//   roughness and metalness. A face that names none has LambertMaterial{default_wall_albedo}; one
+//   that names a finish the library lacks is shown missing_finish_albedo and
+//   missing_finish_roughness, with a problem. The built-in library is never read: compile reads
+//   the document only.
 // - An exhibit of a flat work hung on a wall: a painting instance (its face, at the work's true
-//   size) and, when the entity has a Framing, a frame instance, both with the transform of
-//   geom::on_wall_transform; plus an Exhibit with its visible area. Every frame style is a box
-//   frame for now (default_frame below), with the framing's width and colour when it sets them;
-//   styles, mats and glazing arrive with M2-08.
+//   size; a work with no image is a placeholder, Exhibit::placeholder and a PaintingSurface of
+//   base colour placeholder_albedo) and, when the entity has a Framing, a frame instance, both with
+//   the transform of geom::on_wall_transform; plus an Exhibit with its visible area. Every frame
+//   style is a box frame for now (default_frame below), with the framing's width and colour when it
+//   sets them; styles, mats and glazing arrive with M2-08.
 // - A luminaire on a track, on a wall or in a ceiling: a Light, a generic spot with the fixture
 //   type's lumens times the dimming, aimed at a point or at an entity (the centre of an exhibit's
 //   face; the position of a luminaire, viewpoint or lux sensor). One that is dimmed to 0 emits
@@ -103,6 +116,11 @@ inline constexpr double min_beam_angle_rad = 0.01;
 inline constexpr double min_field_of_view_rad = 0.001;
 inline constexpr double min_ev100 = -10.0;
 inline constexpr double max_ev100 = 30.0;
+
+// How far a room's corner may lie from a wall's face, across it or beyond its ends, for the
+// room's side to count as lying on the face: far below any wall's thickness, far above the
+// rounding of the face's corners computed from the wall's centre line. [C]
+inline constexpr double on_face_tolerance_m = 1e-6;
 
 // Takes a document, which the caller keeps; the world copies what it needs.
 World compile(const doc::Document& document);
