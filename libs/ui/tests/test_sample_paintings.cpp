@@ -326,19 +326,24 @@ std::string item_text(const QString& title, const QString& artist, int width_mm,
 
 // ---- Menus -----------------------------------------------------------------------------------
 
-// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text).
+// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text). Found
+// first and then required, rather than a FAIL after the loop: MSVC knows FAIL throws and rejects a
+// return after it as unreachable (C4702), and GCC wants one.
 QAction* menu_action(MainWindow& window, const QString& menu_title, const QString& item) {
     INFO("the menu bar:\n" << cs::ui::test::to_string(cs::ui::test::menu_bar_layout(window)));
     QMenu* menu = cs::ui::test::find_menu(window, menu_title);
     REQUIRE(menu != nullptr);
+    QAction* found = nullptr;
     for (QAction* action : menu->actions()) {
         if (!action->isSeparator() && cs::ui::test::plain_text(action->text()) == item) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
+    INFO("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
                       << "\"");
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // Works > Add sample painting.
@@ -382,16 +387,19 @@ std::vector<std::string> item_texts(const QMenu& menu) {
     return texts;
 }
 
-// The submenu's item of the sample `id`.
+// The submenu's item of the sample `id`, found first and then required (menu_action says why).
 QAction* sample_item(const QMenu& menu, const std::string& id) {
+    QAction* found = nullptr;
     for (QAction* action : sample_items(menu)) {
         if (action->data().toString().toStdString() == id) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item for the sample \"" << id << "\"; the items' ids are "
+    INFO("no item for the sample \"" << id << "\"; the items' ids are "
                                      << Catch::Detail::stringify(item_ids(menu)));
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // What a curator's opening the submenu does: it emits aboutToShow, and the submenu reads its

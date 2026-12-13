@@ -374,7 +374,7 @@ jobs:
             -DCS_WARNINGS_AS_ERRORS=ON $launcher
       - name: Build
         id: build
-        run: cmake --build --preset app
+        run: cmake --build --preset app -- -k 0
 
       - name: Device report
         run: ./build/app/apps/cs-render/cs-render.exe --device-report

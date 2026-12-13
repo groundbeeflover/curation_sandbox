@@ -58,18 +58,22 @@ std::string every_component_text() {
         std::filesystem::path(CS_SOURCE_DIR "/libs/doc/tests/data/every_component/project.json"));
 }
 
-// The index in "entities" of the wall labelled `label`.
+// The index in "entities" of the wall labelled `label`. Found first and then required, rather
+// than a FAIL after the loop: MSVC knows FAIL throws and rejects a return after it as unreachable
+// (C4702), and GCC wants one.
 std::size_t wall_index(const Json& project, std::string_view label) {
     const Json& entities = project.at("entities");
-    for (std::size_t i = 0; i < entities.size(); ++i) {
-        const Json& entity = entities[i];
+    std::size_t index = 0;
+    for (; index < entities.size(); ++index) {
+        const Json& entity = entities[index];
         // As a std::string: MSVC finds json == std::string_view ambiguous.
         if (entity.contains("wall") && entity["wall"].at("label").get<std::string>() == label) {
-            return i;
+            break;
         }
     }
-    FAIL("no wall labelled " << label);
-    return 0;
+    INFO("no wall labelled " << label);
+    REQUIRE(index < entities.size());
+    return index;
 }
 
 // The skeleton's project.json with wall `label`'s centreLine_m set to `value`, where the canonical
