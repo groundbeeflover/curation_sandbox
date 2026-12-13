@@ -22,13 +22,26 @@ struct FaceInPlan {
     glm::dvec2 normal{0.0};   // unit: out of the face
     double from_m = 0.0;      // the least and greatest u of the face's mesh, which reach past
     double to_m = 0.0;        // 0 and the length into a joint, and fall short of them at one
+    double height_m = 0.0;    // the wall's: the face stands from z = 0 to here
 };
 
 // Faces A and B of a wall geom built, as `mesh` (its mesh) reaches.
 std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::WallMesh& mesh);
 
-// Whether the side from a to b lies on one of the faces: both ends within on_face_tolerance_m
-// (compile.hpp) of its line, and of its reach along it.
-bool lies_on_a_face(std::span<const FaceInPlan> faces, glm::dvec2 a_m, glm::dvec2 b_m);
+// A side of a room's outline: its ends, the unit normal into the room, and the room's floor and
+// ceiling heights.
+struct RoomSide {
+    glm::dvec2 a_m{0.0};
+    glm::dvec2 b_m{0.0};
+    glm::dvec2 inward{0.0};
+    double floor_z_m = 0.0;
+    double ceiling_z_m = 0.0;
+};
+
+// Whether the side lies on one of the faces, which then stands for it: both ends within
+// on_face_tolerance_m (compile.hpp) of the face's line and of its reach along it, the face
+// looking into the room, and the face reaching from the floor to the ceiling, so that leaving the
+// side out opens no gap.
+bool lies_on_a_face(std::span<const FaceInPlan> faces, const RoomSide& side);
 
 } // namespace cs::world::detail

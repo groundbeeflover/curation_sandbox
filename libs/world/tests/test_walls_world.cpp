@@ -751,7 +751,8 @@ TEST_CASE("rooms (AC1): the skeleton's gallery, every side on a wall's face, is 
 }
 
 TEST_CASE("rooms (AC1): a side keeps its quad unless it lies on a drawn wall's face, within "
-          "on_face_tolerance_m of its plane and within its length",
+          "on_face_tolerance_m of its plane and within its length, looking into the room and "
+          "reaching the ceiling",
           "[world][accuracy]") {
     // The gallery's side x = 6, from y = 0 to 4, and wall B, whose face A is that side in the
     // skeleton: x = 6.05 - 0.05, from y = 0 to 4.
@@ -767,6 +768,13 @@ TEST_CASE("rooms (AC1): a side keeps its quad unless it lies on a drawn wall's f
     }
     SECTION("wall B 1 m short of the room's corner: the side is not within its face's length") {
         wall_b.end_m.y = 3.0;
+    }
+    SECTION("wall B 2.5 m high, under the 3.5 m ceiling: dropping the side would open a gap") {
+        wall_b.height_m = 2.5;
+    }
+    SECTION("wall B 0.1 m in, inside the room: its face B is on the side but looks out of it") {
+        wall_b.start_m.x = 5.95;
+        wall_b.end_m.x = 5.95;
     }
     SECTION("wall B 0.5 um further out: within on_face_tolerance_m, the side is on its face") {
         wall_b.start_m.x += 0.5 * on_face_tolerance_m;

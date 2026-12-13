@@ -15,11 +15,14 @@
 // - A Room: Part::room instances with the identity transform, in this order: its floor
 //   (geom::room_floor, in the floor finish), its ceiling (geom::room_ceiling, in the ceiling
 //   finish) and its walls (geom::room_walls, in the default wall finish), without the sides that
-//   lie on a drawn wall's face (within on_face_tolerance_m of its plane and within its length),
-//   so that one surface is drawn where one is meant and a doorway is open. The walls' instance is
-//   left out when every side lies on a wall. A room whose outline crosses itself gets its walls
+//   lie on a drawn wall's face (within on_face_tolerance_m of its plane and within its length,
+//   the face looking into the room and standing from the floor to the ceiling or beyond), so
+//   that one surface is drawn where one is meant and a doorway is open. The walls' instance is
+//   left out when every side lies on a wall. A side only partly on a face, or on two faces end to
+//   end, keeps its whole quad, in the plane of the faces: draw rooms with walls that are joined
+//   and span their sides. A room whose outline crosses itself gets its walls
 //   only, with a problem. Walls stand on z = 0, so a room whose floor is elsewhere and has a side
-//   on a wall gets a problem.
+//   on a wall gets a problem; a wall standing inside such a room gets none.
 // - A finish: the material of a doc::Finish in the project's library, its linear albedo,
 //   roughness and metalness. A face that names none has LambertMaterial{default_wall_albedo}; one
 //   that names a finish the library lacks is shown missing_finish_albedo and

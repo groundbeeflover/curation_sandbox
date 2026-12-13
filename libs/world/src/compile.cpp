@@ -314,12 +314,25 @@ class Compiler {
         for (const doc::Vec2& p : room.outline_m) {
             outline.push_back(to_glm(p));
         }
-        // A side on a wall's face is the wall's to draw.
+        // A side on a wall's face is the wall's to draw. The room is on the left of each side
+        // when the outline runs anticlockwise (a positive signed area), as room_walls takes it.
         const std::size_t sides = outline.size();
+        double twice_area = 0.0;
+        for (std::size_t i = 0; i < sides; ++i) {
+            const glm::dvec2 a = outline[i];
+            const glm::dvec2 b = outline[(i + 1) % sides];
+            twice_area += a.x * b.y - b.x * a.y;
+        }
+        const double left = twice_area > 0.0 ? 1.0 : -1.0;
         const auto on_wall = std::make_unique<bool[]>(sides);
         bool any_on_wall = false;
         for (std::size_t i = 0; i < sides; ++i) {
-            on_wall[i] = detail::lies_on_a_face(faces_, outline[i], outline[(i + 1) % sides]);
+            const glm::dvec2 a = outline[i];
+            const glm::dvec2 b = outline[(i + 1) % sides];
+            const glm::dvec2 along = b - a;
+            const detail::RoomSide side{a, b, left * glm::dvec2(-along.y, along.x),
+                                        room.floor_height_m, room.ceiling_height_m};
+            on_wall[i] = detail::lies_on_a_face(faces_, side);
             any_on_wall = any_on_wall || on_wall[i];
         }
         geom::Mesh walls;
