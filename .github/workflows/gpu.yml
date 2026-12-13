@@ -200,7 +200,7 @@ jobs:
       - name: Compiler cache
         continue-on-error: true
         timeout-minutes: 5
-        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: ubuntu-24.04-${{ matrix.compiler }}-${{ matrix.preset }}
           max-size: 1G
@@ -352,11 +352,12 @@ jobs:
 
       # ci.yml has no Windows debug job, so this cache is this job's own, saved by runs on main
       # only, as the Linux app job's. ccache handles MSVC only when no PDB is written, so debug
-      # information goes into the objects (/Z7) instead.
+      # information goes into the objects (/Z7) instead. The action installs ccache on Windows
+      # from version 1.2.28: earlier ones unpacked it with unzip, which the runner lacks.
       - name: Compiler cache
         continue-on-error: true
         timeout-minutes: 5
-        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
         with:
           key: windows-2022-msvc-app
           max-size: 1G
