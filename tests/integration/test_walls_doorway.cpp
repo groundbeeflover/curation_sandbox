@@ -5,6 +5,7 @@
 // the doorway reaches the next room; a ray beside it, or above it, stops at the wall. It belongs
 // here because the world's own tests may not use the engine (blueprint section 7).
 
+#include <cs/core/random.hpp>
 #include <cs/doc/components.hpp>
 #include <cs/doc/document.hpp>
 #include <cs/doc/project_io.hpp>
@@ -17,11 +18,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -206,4 +212,45 @@ TEST_CASE("walls doorway (AC3): a ray beside or above the doorway hits the doorw
     CHECK_THAT(hit->position_m.x, WithinAbs(3.0, hit_tolerance_m));
     CHECK_THAT(hit->distance_m, WithinAbs(1.5, hit_tolerance_m));
     CHECK_THAT(hit->geometric_normal.x, WithinAbs(-1.0, 1e-6));
+}
+
+TEST_CASE("walls doorway: the floor is whole through the doorway, under the wall's thickness",
+          "[integration][world][accuracy]") {
+    // The two rooms' floors stop at the faces of the doorway's wall, x = 3.0 and 3.1. Under the
+    // doorway, between them, its threshold (compile.hpp): a ray straight down at x = 3.05 hits it
+    // at z = 0, and so does one slanting down from inside the L through the doorway.
+    const Compiled c = compiled();
+    for (const auto& [origin_m, direction] :
+         {std::pair{glm::dvec3(3.05, 4.55, 1.0), glm::dvec3(0.0, 0.0, -1.0)},
+          std::pair{glm::dvec3(2.0, 4.55, 1.0), glm::normalize(glm::dvec3(1.05, 0.0, -1.0))}}) {
+        CAPTURE(origin_m.x, direction.x);
+        const auto hit = c.scene.intersect(origin_m, direction);
+        REQUIRE(hit.has_value());
+        CHECK(instance_hit(c.world, *hit).entity == id(l_wall_texts[3]));
+        CHECK_THAT(hit->position_m.z, WithinAbs(0.0, hit_tolerance_m));
+        CHECK_THAT(hit->position_m.x, WithinAbs(3.05, hit_tolerance_m));
+    }
+}
+
+TEST_CASE("walls doorway: the two rooms are closed, so that no ray from inside them escapes",
+          "[integration][world]") {
+    // From points in the L, in the next room and in the doorway, 4096 directions each, uniform
+    // on the sphere and seeded: every ray hits a surface. The engine's indirect light and the lux
+    // meter rely on it; a gap at a joint, a threshold or a side left to a wall would let some out.
+    const Compiled c = compiled();
+    const std::array<glm::dvec3, 4> origins{glm::dvec3(1.5, 1.5, 1.6), glm::dvec3(1.5, 5.0, 0.3),
+                                            glm::dvec3(4.5, 4.5, 3.2), glm::dvec3(3.05, 4.55, 1.0)};
+    for (std::uint32_t o = 0; o < origins.size(); ++o) {
+        int escaped = 0;
+        for (std::uint32_t k = 0; k < 4096; ++k) {
+            cs::Rng rng(cs::hash_seed(72, o, k, 0, 0));
+            const double z = 2.0 * rng.next_double() - 1.0;
+            const double phi = 2.0 * std::numbers::pi * rng.next_double();
+            const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+            const glm::dvec3 direction(r * std::cos(phi), r * std::sin(phi), z);
+            escaped += c.scene.intersect(origins[o], direction).has_value() ? 0 : 1;
+        }
+        CAPTURE(o);
+        CHECK(escaped == 0);
+    }
 }

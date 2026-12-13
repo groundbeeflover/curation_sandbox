@@ -23,7 +23,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -272,6 +271,8 @@ class Compiler {
             if (built[i].mesh) {
                 const auto faces = detail::faces_in_plan(walls[i], *built[i].mesh);
                 faces_.insert(faces_.end(), faces.begin(), faces.end());
+                // Drawn with the reveals, in face A's finish (compile.hpp).
+                geom::append(built[i].mesh->reveals, detail::thresholds(walls[i]));
             }
             built_walls_.emplace(ids[i], std::move(built[i]));
         }
@@ -314,31 +315,14 @@ class Compiler {
         for (const doc::Vec2& p : room.outline_m) {
             outline.push_back(to_glm(p));
         }
-        // A side on a wall's face is the wall's to draw. The room is on the left of each side
-        // when the outline runs anticlockwise (a positive signed area), as room_walls takes it.
-        const std::size_t sides = outline.size();
-        double twice_area = 0.0;
-        for (std::size_t i = 0; i < sides; ++i) {
-            const glm::dvec2 a = outline[i];
-            const glm::dvec2 b = outline[(i + 1) % sides];
-            twice_area += a.x * b.y - b.x * a.y;
-        }
-        const double left = twice_area > 0.0 ? 1.0 : -1.0;
-        const auto on_wall = std::make_unique<bool[]>(sides);
-        bool any_on_wall = false;
-        for (std::size_t i = 0; i < sides; ++i) {
-            const glm::dvec2 a = outline[i];
-            const glm::dvec2 b = outline[(i + 1) % sides];
-            const glm::dvec2 along = b - a;
-            const detail::RoomSide side{a, b, left * glm::dvec2(-along.y, along.x),
-                                        room.floor_height_m, room.ceiling_height_m};
-            on_wall[i] = detail::lies_on_a_face(faces_, side);
-            any_on_wall = any_on_wall || on_wall[i];
-        }
+        // A side, or a stretch of one, on a wall's face is the wall's to draw.
+        const detail::RoomSides sides =
+            detail::room_sides(faces_, outline, room.floor_height_m, room.ceiling_height_m);
         geom::Mesh walls;
         try {
-            walls = geom::room_walls(outline, room.floor_height_m, room.ceiling_height_m,
-                                     std::span<const bool>(on_wall.get(), sides));
+            walls = geom::room_walls(
+                sides.outline_m, room.floor_height_m, room.ceiling_height_m,
+                std::span<const bool>(sides.on_wall.get(), sides.outline_m.size()));
         } catch (const std::logic_error& error) {
             problem(id, std::string("the room cannot be built: ") + error.what());
             return;
@@ -357,7 +341,7 @@ class Compiler {
             problem(id, std::string("the room is shown with its walls but no floor or ceiling: ") +
                             error.what());
         }
-        if (any_on_wall && room.floor_height_m != 0.0) {
+        if (sides.any_on_wall && room.floor_height_m != 0.0) {
             problem(id, "the room's floor is not at z = 0, where its walls stand: the walls "
                         "do not meet its floor and ceiling as they should");
         }

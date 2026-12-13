@@ -56,6 +56,7 @@ constexpr double area_tolerance_m2 = 1e-9;
 constexpr std::string_view opening_text = "01a1cd0d-dc00-7000-8000-0000000000b1";
 constexpr std::string_view second_opening_text = "01a1cd0d-dc00-7000-8000-0000000000b2";
 constexpr std::string_view screen_text = "01a1cd0d-dc00-7000-8000-0000000000b3";
+constexpr std::string_view second_wall_b_text = "01a1cd0d-dc00-7000-8000-0000000000b4";
 
 // AC3's L-shaped room, its six walls and the doorway in the fourth.
 constexpr std::string_view l_room_text = "01a1cd0d-dc02-7000-8000-000000000001";
@@ -144,12 +145,15 @@ WallInstances wall_instances(const World& world, Id entity) {
     return instances;
 }
 
-// The wall's instances against geom's mesh of it, to the issue's 1e-9 m^2.
-void check_wall_against_geom(const World& world, Id entity, const geom::WallMesh& expected) {
+// The wall's instances against geom's mesh of it, to the issue's 1e-9 m^2. Face A's instance also
+// holds a threshold at z = 0 under each opening that reaches the floor, its width times the
+// wall's thickness (compile.hpp): threshold_m2 in all.
+void check_wall_against_geom(const World& world, Id entity, const geom::WallMesh& expected,
+                             double threshold_m2 = 0.0) {
     INFO("wall " << entity.to_string());
     const WallInstances wall = wall_instances(world, entity);
     CHECK_THAT(geom::area(in_world(world, *wall.a)),
-               WithinAbs(face_a_side_area_m2(expected), area_tolerance_m2));
+               WithinAbs(face_a_side_area_m2(expected) + threshold_m2, area_tolerance_m2));
     CHECK_THAT(geom::area(in_world(world, *wall.b)),
                WithinAbs(geom::area(expected.face_b), area_tolerance_m2));
 }
@@ -388,10 +392,12 @@ TEST_CASE("walls (AC1): an opening is cut through its wall, each face losing the
     // 6 x 3.5 = 21 m^2.
     auto data = skeleton_data();
     double opening_m2 = 0.0;
+    double threshold_m2 = 0.0; // under the door: 1 m by the wall's 0.1 m
     SECTION("a door 1 x 2.1 m") {
         data.entities.emplace(uuid(opening_text), opening_entity(wall_c_text, 1.0, 1.0, 2.1, 0.0,
                                                                  doc::OpeningKind::door));
         opening_m2 = 2.1;
+        threshold_m2 = 0.1;
     }
     SECTION("a window 1.2 x 1.0 m on a 0.9 m sill") {
         data.entities.emplace(uuid(opening_text), opening_entity(wall_c_text, 3.0, 1.2, 1.0, 0.9,
@@ -405,6 +411,7 @@ TEST_CASE("walls (AC1): an opening is cut through its wall, each face losing the
             uuid(second_opening_text),
             opening_entity(wall_c_text, 3.0, 1.2, 1.0, 0.9, doc::OpeningKind::window));
         opening_m2 = 3.3;
+        threshold_m2 = 0.1;
     }
     const World world = compile(accepted(data));
     check_well_formed(world);
@@ -412,7 +419,7 @@ TEST_CASE("walls (AC1): an opening is cut through its wall, each face losing the
 
     // Against geom, the reveals and the bottom under a door included.
     const auto expected = geom_walls(data);
-    check_wall_against_geom(world, id(wall_c_text), expected.at(uuid(wall_c_text)));
+    check_wall_against_geom(world, id(wall_c_text), expected.at(uuid(wall_c_text)), threshold_m2);
 
     // By hand: both faces lose the opening's area.
     CHECK_THAT(geom::area(expected.at(uuid(wall_c_text)).face_a),
@@ -766,9 +773,6 @@ TEST_CASE("rooms (AC1): a side keeps its quad unless it lies on a drawn wall's f
         wall_b.start_m.x += 1e-4;
         wall_b.end_m.x += 1e-4;
     }
-    SECTION("wall B 1 m short of the room's corner: the side is not within its face's length") {
-        wall_b.end_m.y = 3.0;
-    }
     SECTION("wall B 2.5 m high, under the 3.5 m ceiling: dropping the side would open a gap") {
         wall_b.height_m = 2.5;
     }
@@ -803,6 +807,42 @@ TEST_CASE("rooms (AC1): a side keeps its quad unless it lies on a drawn wall's f
     CHECK_THAT(box.min, VecWithin(dvec3(6.0, 0.0, 0.0), tolerance_m));
     CHECK_THAT(box.max, VecWithin(dvec3(6.0, 4.0, 3.5), tolerance_m));
     CHECK(on_face_tolerance_m == 1e-6);
+}
+
+TEST_CASE("rooms (AC1): a side is cut where wall faces begin and end along it, each wall standing "
+          "for its own stretch",
+          "[world][accuracy]") {
+    // The gallery's side x = 6, from y = 0 to 4, with wall B (face A on x = 6.0 from y = 0 to 4)
+    // shortened or split in two.
+    auto data = skeleton_data();
+    auto& wall_b = *entity(data, wall_b_text).wall;
+    SECTION("wall B 1 m short, ending at y = 3: the room keeps the last metre, 1 x 3.5 m^2") {
+        wall_b.end_m.y = 3.0;
+        const World world = compile(accepted(data));
+        check_well_formed(world);
+        CHECK(world.problems.empty());
+        const auto room = instances_of(world, id(gallery_text), Part::room);
+        REQUIRE(room.size() == 3);
+        const geom::Mesh walls = in_world(world, world.instances[room[2]]);
+        CHECK_THAT(geom::area(walls), WithinAbs(3.5, area_tolerance_m2));
+        CHECK(normals_not_along(walls, dvec3(-1.0, 0.0, 0.0)) == 0);
+        const Box box = bounds(walls);
+        CHECK_THAT(box.min, VecWithin(dvec3(6.0, 3.0, 0.0), tolerance_m));
+        CHECK_THAT(box.max, VecWithin(dvec3(6.0, 4.0, 3.5), tolerance_m));
+    }
+    SECTION("wall B as two walls end to end, joined at y = 2: the room keeps nothing of the side") {
+        const dvec2 middle(wall_b.start_m.x, 2.0);
+        doc::Entity second = entity(data, wall_b_text);
+        second.wall->start_m = {.x = middle.x, .y = middle.y};
+        second.wall->label = "B2";
+        wall_b.end_m = {.x = middle.x, .y = middle.y};
+        data.entities.emplace(uuid(second_wall_b_text), second);
+        const World world = compile(accepted(data));
+        check_well_formed(world);
+        CHECK(world.problems.empty());
+        CHECK(instances_of(world, id(gallery_text), Part::room).size() == 2);
+        CHECK(instances_of(world, id(second_wall_b_text), Part::wall).size() == 2);
+    }
 }
 
 TEST_CASE("rooms: an outline that crosses itself gets its walls only, with a problem",
@@ -914,9 +954,11 @@ TEST_CASE("AC3: an L-shaped room of six joined walls with a 1 x 2.1 m doorway co
     CHECK_THAT(faces_a_m2, WithinAbs(24.0 * 3.5 - 2.1, area_tolerance_m2));
     CHECK_THAT(faces_b_m2, WithinAbs(24.8 * 3.5 - 2.1, area_tolerance_m2));
 
-    // Each wall's two instances against geom.
+    // Each wall's two instances against geom; the doorway's wall also has its 1 x 0.1 m
+    // threshold.
     for (const auto text : l_wall_texts) {
-        check_wall_against_geom(world, id(text), expected.at(uuid(text)));
+        check_wall_against_geom(world, id(text), expected.at(uuid(text)),
+                                text == l_wall_texts[3] ? 0.1 : 0.0);
     }
 
     // The doorway's wall: both faces 3 x 3.5 = 10.5 m^2 less 2.1.

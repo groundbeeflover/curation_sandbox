@@ -9,20 +9,24 @@
 // - A Wall: its own mesh (geom::wall_meshes, called once with every wall, so that walls whose
 //   ends are equal are joined), standing on z = 0, with the Openings that name it cut through.
 //   Two Part::wall instances, both with the identity transform: first face A with the reveals,
-//   ends, top and bottom, in the material of finish_a; then face B, in the material of finish_b.
-//   A wall geom cannot build draws nothing and gets a problem naming it by its label.
+//   ends, top and bottom, and a threshold at z = 0 under each opening that reaches the floor (so
+//   that the floor is whole through a doorway), in the material of finish_a; then face B, in the
+//   material of finish_b. A wall geom cannot build draws nothing and gets a problem naming it by
+//   its label.
 // - An Opening: cut through its wall. One whose wall is not a Wall gets a problem.
 // - A Room: Part::room instances with the identity transform, in this order: its floor
 //   (geom::room_floor, in the floor finish), its ceiling (geom::room_ceiling, in the ceiling
-//   finish) and its walls (geom::room_walls, in the default wall finish), without the sides that
-//   lie on a drawn wall's face (within on_face_tolerance_m of its plane and within its length,
-//   the face looking into the room and standing from the floor to the ceiling or beyond), so
-//   that one surface is drawn where one is meant and a doorway is open. The walls' instance is
-//   left out when every side lies on a wall. A side only partly on a face, or on two faces end to
-//   end, keeps its whole quad, in the plane of the faces: draw rooms with walls that are joined
-//   and span their sides. A room whose outline crosses itself gets its walls
-//   only, with a problem. Walls stand on z = 0, so a room whose floor is elsewhere and has a side
-//   on a wall gets a problem; a wall standing inside such a room gets none.
+//   finish) and its walls (geom::room_walls, in the default wall finish), less the stretches of
+//   its sides that a drawn wall's face stands for, so that one surface is drawn where one is
+//   meant and a doorway is open. A face stands for a stretch that lies on it (within
+//   on_face_tolerance_m of its line and of its reach along it) when it looks into the room and
+//   stands from the floor to the ceiling or beyond; a side is cut where faces begin and end
+//   along it, so that two walls end to end, or one shorter than the side, stand for their own
+//   stretches. The walls' instance is left out when faces stand for every side. A wall lower than
+//   the ceiling leaves the side's whole quad, in the plane of its face. A room whose outline
+//   crosses itself gets its walls only, with a problem. Walls stand on z = 0, so a room whose
+//   floor is elsewhere and has a side on a wall gets a problem; a wall standing inside such a
+//   room gets none.
 // - A finish: the material of a doc::Finish in the project's library, its linear albedo,
 //   roughness and metalness. A face that names none has LambertMaterial{default_wall_albedo}; one
 //   that names a finish the library lacks is shown missing_finish_albedo and

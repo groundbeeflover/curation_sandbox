@@ -11,7 +11,9 @@
 #include <glm/vec2.hpp>
 
 #include <array>
+#include <memory>
 #include <span>
+#include <vector>
 
 namespace cs::world::detail {
 
@@ -28,20 +30,26 @@ struct FaceInPlan {
 // Faces A and B of a wall geom built, as `mesh` (its mesh) reaches.
 std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::WallMesh& mesh);
 
-// A side of a room's outline: its ends, the unit normal into the room, and the room's floor and
-// ceiling heights.
-struct RoomSide {
-    glm::dvec2 a_m{0.0};
-    glm::dvec2 b_m{0.0};
-    glm::dvec2 inward{0.0};
-    double floor_z_m = 0.0;
-    double ceiling_z_m = 0.0;
-};
+// The thresholds of the wall's openings that reach the floor (a sill within 1e-9 m of it, as
+// geom takes it): for each, a rectangle at z = 0 from face to face across the opening's width,
+// facing up, with UVs (x, y) in metres. Without them the floors of the rooms on either side stop
+// at the wall's faces and leave a hole under the doorway.
+geom::Mesh thresholds(const geom::Wall& wall);
 
-// Whether the side lies on one of the faces, which then stands for it: both ends within
-// on_face_tolerance_m (compile.hpp) of the face's line and of its reach along it, the face
-// looking into the room, and the face reaching from the floor to the ceiling, so that leaving the
-// side out opens no gap.
-bool lies_on_a_face(std::span<const FaceInPlan> faces, const RoomSide& side);
+// A room's outline with its sides cut where wall faces begin or end along them, and for each
+// side of the result whether a face stands for it: it lies on the face (within
+// on_face_tolerance_m of its line and of its reach along it), the face looks into the room, and
+// the face stands from the floor to the ceiling or beyond, so that leaving the side out opens no
+// gap. A side covered by two walls end to end, or only partly by one, is cut so that the walls
+// stand for their stretches and the rest keeps its quad. Where the cuts would make the outline
+// longer than geom::max_outline_points, sides are not cut, and only one wholly on a face is left
+// to it.
+struct RoomSides {
+    std::vector<glm::dvec2> outline_m; // the outline, with points added in its sides
+    std::unique_ptr<bool[]> on_wall;   // one for each side of outline_m
+    bool any_on_wall = false;
+};
+RoomSides room_sides(std::span<const FaceInPlan> faces, std::span<const glm::dvec2> outline_m,
+                     double floor_z_m, double ceiling_z_m);
 
 } // namespace cs::world::detail

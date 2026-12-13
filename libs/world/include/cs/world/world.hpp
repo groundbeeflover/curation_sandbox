@@ -40,7 +40,8 @@ namespace cs::world {
 
 // The surface of a wall, floor, ceiling or frame, from its finish (doc::Finish). The renderers
 // and the engine shade it as Lambertian, from its albedo alone, until the GGX lobes of milestone
-// 3 (E3.2) read its roughness and metalness, which are carried for them.
+// 3 (E3.2) read its roughness and metalness, which are carried for them. Until then a metal
+// finish (gilding) is shown as a diffuse surface whose albedo is its F0.
 struct LambertMaterial {
     glm::dvec3 albedo{0.8}; // linear, each channel in [0, 1]; for a metal, F0 (as doc::Finish)
     double roughness = 1.0; // GGX perceptual, alpha = roughness^2 (as cs::material); 1: matte
@@ -69,7 +70,7 @@ inline constexpr double missing_finish_albedo = 0.5;
 inline constexpr double missing_finish_roughness = 0.5;
 
 // The base colour of a work with no photograph, shown as a placeholder card of its true size: a
-// mid grey, so that the light on it reads as on an average surface. [C]
+// neutral grey, the issue's 0.5 (M2-31), linear, so a light grey on screen. [C]
 inline constexpr double placeholder_albedo = 0.5;
 
 // ---- Instances -------------------------------------------------------------------------------
