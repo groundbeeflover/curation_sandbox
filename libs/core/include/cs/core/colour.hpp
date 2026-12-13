@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace cs {
 
@@ -81,16 +82,22 @@ inline double exposure_scale(double ev100) {
 
 // Khronos PBR Neutral tone mapping (github.com/KhronosGroup/ToneMapping, version of 2024):
 // exposed linear RGB to display-referred linear RGB in [0, 1]. Negative and NaN channels, which
-// the reference does not define and would brighten the whole colour, are taken as 0. Below a
-// peak channel of 0.76 it only lowers every channel by the same offset (at most 0.04); above, it
-// compresses the peak towards 1 and desaturates towards white. The GPU tiers run the same function
-// in Slang.
+// the reference does not define and would brighten the whole colour, are taken as 0. A +inf
+// channel, which would make the result NaN (inf * 0), is taken as the largest finite value of T,
+// which gives white, the limit as that channel grows. Below a peak channel of 0.76 it only lowers
+// every channel by the same offset (at most 0.04); above, it compresses the peak towards 1 and
+// desaturates towards white. The GPU tiers run the same function in Slang.
 template <typename T> glm::vec<3, T> pbr_neutral(glm::vec<3, T> rgb) {
     constexpr T start_compression = T(0.8) - T(0.04);
     constexpr T desaturation = T(0.15);
 
-    // max(0, c) rather than max(c, 0): the comparison 0 < NaN is false, so NaN becomes 0.
-    rgb = glm::vec<3, T>(std::max(T(0), rgb.r), std::max(T(0), rgb.g), std::max(T(0), rgb.b));
+    // max(0, c) rather than max(c, 0): the comparison 0 < NaN is false, so NaN becomes 0. Then
+    // +inf becomes the largest finite value.
+    const auto finite_non_negative = [](T c) {
+        return std::min(std::max(T(0), c), std::numeric_limits<T>::max());
+    };
+    rgb = glm::vec<3, T>(finite_non_negative(rgb.r), finite_non_negative(rgb.g),
+                         finite_non_negative(rgb.b));
 
     const T x = std::min(rgb.r, std::min(rgb.g, rgb.b));
     const T offset = x < T(0.08) ? x - T(6.25) * x * x : T(0.04);

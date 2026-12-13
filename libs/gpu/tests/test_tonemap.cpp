@@ -68,7 +68,6 @@ namespace {
 constexpr double pi = std::numbers::pi;
 constexpr float quiet_nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float infinity = std::numeric_limits<float>::infinity();
-constexpr double largest = std::numeric_limits<float>::max();
 
 // The owner's comment on #159: the display image is R8G8B8A8_SRGB, encoded by its format.
 static_assert(ToneMapPass::display_format == VK_FORMAT_R8G8B8A8_SRGB);
@@ -500,16 +499,17 @@ TEST_CASE("tonemap: colour.slang's pbr_neutral and exposure_scale match libs/cor
     // channels count as 0, as in libs/core. One has its smallest channel at 0.06, where the
     // offset is x - 6.25 x^2 and the 6.25 changes the result by 3.6e-3 per unit, so that a slip
     // in it shows; the 10 inputs have only (0.02, 0.03, 0.05) there, where it changes by 4e-4.
-    // +inf counts as the largest float, which gives white (libs/core gives NaN for it: a
-    // follow-up).
-    const std::array<std::pair<glm::vec3, dvec3>, 7> more{{
+    // +inf counts as the largest finite value in both, which gives white, so libs/core is given
+    // +inf itself.
+    const std::array<std::pair<glm::vec3, dvec3>, 8> more{{
         {{-1.0f, 0.5f, 0.2f}, {0.0, 0.5, 0.2}},
         {{quiet_nan, 0.5f, 0.2f}, {0.0, 0.5, 0.2}},
         {{-0.0f, 0.5f, 0.2f}, {0.0, 0.5, 0.2}},
         {{0.9f, -1e30f, 3.0f}, {0.9, 0.0, 3.0}},
         {{0.9f, quiet_nan, 3.0f}, {0.9, 0.0, 3.0}},
         {{0.06f, 0.3f, 0.5f}, {0.06f, 0.3f, 0.5f}},
-        {{infinity, 0.5f, 0.2f}, {largest, 0.5, 0.2}},
+        {{infinity, 0.5f, 0.2f}, {static_cast<double>(infinity), 0.5, 0.2}},
+        {{infinity, infinity, infinity}, dvec3(static_cast<double>(infinity))},
     }};
     for (const auto& c : more) {
         colours.push_back(c.first);
@@ -659,8 +659,7 @@ TEST_CASE("tonemap: radiance that overflows a float once exposed shows white, as
     const std::unique_ptr<Device> gpu = make_device();
     // At EV100 -100 the exposure scale is 1.06e30, so 1e9 nits overflow the shader's float to
     // +inf, while libs/core's double reaches 1.06e39 and its curve gives white. An infinite channel
-    // gives white too, its limit; libs/core gives NaN for it, shown as 0 (a follow-up), so only the
-    // finite pixels are compared with it.
+    // gives white too, its limit, in both.
     constexpr float inf = std::numeric_limits<float>::infinity();
     const std::array<glm::vec4, 4> texels{{
         {1e9f, 1e9f, 1e9f, 0.0f},
@@ -674,8 +673,8 @@ TEST_CASE("tonemap: radiance that overflows a float once exposed shows white, as
     for (const double ev100 : {-ToneMapPass::max_ev100_magnitude, 8.0}) {
         INFO("EV100 " << ev100);
         CHECK(pass.render(ev100) == white);
-        for (int x = 0; x < 2; ++x) {
-            const glm::vec4& t = texels[static_cast<std::size_t>(x)];
+        for (const glm::vec4& t : texels) {
+            INFO("texel (" << t.r << ", " << t.g << ", " << t.b << ")");
             CHECK(cpu_display(dvec3(t.r, t.g, t.b), ev100) == std::array<int, 3>{255, 255, 255});
         }
     }
