@@ -33,6 +33,9 @@ function(cs_add_integration_tests)
 
     add_executable(cs_integration_tests ${tests})
     target_link_libraries(cs_integration_tests PRIVATE ${modules} cs_options Catch2::Catch2WithMain)
+    # Modules keep their third-party libraries private (PRIVATE_EXTERNAL); the tests that write
+    # images in memory use stb_image_write themselves (Stb::Stb, made by libs/core).
+    target_link_libraries(cs_integration_tests PRIVATE Stb::Stb)
     # The repository root, to find tests/scenes/ and data/.
     target_compile_definitions(cs_integration_tests PRIVATE CS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     set_property(DIRECTORY PROPERTY LABELS integration)

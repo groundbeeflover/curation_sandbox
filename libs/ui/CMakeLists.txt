@@ -14,10 +14,6 @@ set(CMAKE_AUTOMOC ON)
 cs_add_module(NAME ui DEPS editor gpu assets core engine EXPORTS editor EXTERNAL Qt6::Widgets)
 # Walking's pointer lock on Wayland (src/viewport/wayland_pointer.cpp).
 cs_qt_wayland_protocols(cs_ui)
-# moc reads the QObject classes of the public headers too, which the module's sources (src/) do
-# not list.
-file(GLOB_RECURSE ui_public_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp")
-target_sources(cs_ui PRIVATE ${ui_public_headers})
 # Every src/features/*.cpp registers itself: register_features(MainWindow&) calls them all.
 cs_generate_registry(ui features PARAMETERS "MainWindow&" INCLUDES "features/feature.hpp")
 # Works > Add sample painting (src/features/sample_paintings.cpp) lists the manifests of

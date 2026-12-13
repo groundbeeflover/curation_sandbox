@@ -186,16 +186,21 @@ their headers, not their dependencies'. A module may re-export a listed dependen
 appear in its public headers, so that the modules depending on it see that dependency too;
 everything else stays private. Re-exports are marked *(re-exported)* below.
 
+External libraries follow the same rule. Those whose types appear in a module's public headers
+(glm, Qt) are public: the modules depending on it see them too. All others are *private*: only
+the module and its tests see them, and another module that includes one declares it itself
+(`EXTERNAL` and `PRIVATE_EXTERNAL` in `cs_add_module`).
+
 | Module | Responsibility | May depend on | External libraries |
 | --- | --- | --- | --- |
-| `core` | units, photometry, colour (sRGB, colour temperature, exposure), maths, seeded random numbers, the linear `Image`, logging, a thread pool | nothing | glm |
-| `doc` | the document (ADR 0008), the mutation API, transactions, undo and redo, JSON and the `.curation` container, schema migrations | core | nlohmann/json, miniz |
+| `core` | photometry, colour (sRGB, colour temperature, exposure, tone mapping), maths, seeded random numbers and sampling, the linear `Image`, EXR and PNG files, image comparison (FLIP), paths as UTF-8 text, a thread pool | nothing | glm; *private:* tinyexr, stb, FLIP |
+| `doc` | the document (ADR 0008), the mutation API, transactions, undo and redo, JSON and the `.curation` container, schema migrations | core | *private:* nlohmann/json, miniz |
 | `geom` | meshes from rooms, walls and openings; parametric frames, mats and glazing; lightmap charts | core | |
 | `light` | IES LM-63 parsing, photometric distributions (evaluate, sample, integrate), fixture library, conservation policy and exposure | core | |
 | `material` | `PaintingMaterial`, presets, finish-to-roughness mapping, the reference BRDF (evaluate, sample, pdf) | core | |
-| `assets` | image import with colour management, linearisation, mips, KTX2 encoding, the texture cache, catalogue manifest and verification | core | stb_image, libtiff, lcms2, KTX-Software |
+| `assets` | image import with colour management, linearisation, mips, KTX2 encoding, the texture cache, catalogue manifest and verification | core | *private:* stb_image, libtiff, lcms2, KTX-Software |
 | `world` | compiles the document into the render world (meshes, instances, materials, lights, cameras) and updates it from each transaction's change list | core, doc, geom *(re-exported)*, light *(re-exported)*, material *(re-exported)* | |
-| `engine` | the calculation engine: Embree scene, path tracer, lux meter, baker, still renderer, denoising | core, world, light, material, assets | Embree, OIDN |
+| `engine` | the calculation engine: Embree scene, path tracer, lux meter, baker, still renderer, denoising | core, world, light, material, assets | *private:* Embree, OIDN |
 | `gpu` | the Vulkan renderer: device, memory, swapchain and offscreen targets, texture residency, the Standard tier, later Ray-traced and GPU path tracing; shaders in `libs/gpu/shaders/` | core *(re-exported)*, world *(re-exported)*, light, material, assets *(re-exported)* | volk, vk-bootstrap, VMA, Slang |
 | `editor` | everything a curator does, without a UI: tools, commands, selection, snapping, measuring, camera controllers, checklist import, exports as CSV and drawing display lists | core, doc *(re-exported)*, world *(re-exported)*, geom, light, material, assets, engine | |
 | `ui` | the Qt Widgets shell, panels and the viewport adapter | editor *(re-exported)*, gpu, assets, core, engine | Qt 6 |
@@ -250,17 +255,23 @@ and are cancelled or discarded when a newer one supersedes it.
 ### Files and layout
 
 ```text
-libs/<module>/{include/cs/<module>/,src/,tests/}   one CMakeLists.txt each: cs_add_module(...)
+libs/<module>/{include/cs/<module>/,src/,tests/,fuzz/}   one CMakeLists.txt each: cs_add_module(...)
 libs/gpu/shaders/          Slang shaders, compiled at build time
 apps/{curation,cs-render,cs-bench}/
+third_party/               code vendored unmodified (FLIP), added before the modules
+cmake/                     the Cs*.cmake helpers (cs_add_module, shaders, golden tests), and their tests
+triplets/                  vcpkg triplets for Linux and Windows (Embree and Slang built in release only)
 data/{fixtures,frames,presets,finishes}/   built-in library: one JSON (and IES) file per item
+data/samples/              manifests of sample paintings; scripts/fetch-samples.py fetches the images
 catalogue/                 selection.toml, manifest.json, credits (images live in releases)
-tools/catalogue/           the catalogue pipeline (Python)
+scripts/                   Python: formatting, the dependency check, perf-compare, the roadmap's issues
+tools/                     sanitizer suppressions, the test chart; later tools/catalogue/, the catalogue pipeline
 tests/scenes/              test projects as unpacked folders, readable in diffs
 tests/golden/              reference images per scene, tier and driver
 tests/integration/         tests that compare modules: the only test executable that links several
 bench/{scenes,baselines}/, bench/budgets.json
 docs/{product,adr,roadmap}/, docs/dependencies.md
+.claude/{agents,skills}/   the project's Claude Code subagents and skills
 ```
 
 Project files: `Name.curation`, a zip of `manifest.json`, `project.json` and content-addressed
