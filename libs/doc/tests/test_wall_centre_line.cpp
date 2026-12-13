@@ -24,7 +24,6 @@
 #include <limits>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -100,14 +99,18 @@ Edited with_centre_line(std::string_view label, const Json& value) {
     return {project.dump(2) + "\n", "entities[" + std::to_string(i) + "].wall.centreLine_m"};
 }
 
+// Found first and then required, as wall_index.
 const Wall& wall_labelled(const Document& document, std::string_view label) {
+    const Wall* found = nullptr;
     for (const auto& [id, entity] : document.entities()) {
         if (entity.wall && entity.wall->label == label) {
-            return *entity.wall;
+            found = &*entity.wall;
+            break;
         }
     }
-    FAIL("no wall labelled " << label);
-    throw std::logic_error("unreachable");
+    INFO("no wall labelled " << label);
+    REQUIRE(found != nullptr);
+    return *found;
 }
 
 void check_refused(const std::string& text, const std::string& json_path) {
