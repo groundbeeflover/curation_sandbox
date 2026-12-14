@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -49,6 +48,17 @@ std::optional<glm::dvec2> floor_point(const PointerEvent& pointer) {
 
 glm::dvec3 on_floor(glm::dvec2 point) {
     return {point.x, point.y, 0.0};
+}
+
+// The direction from `from` to `to`, of unit length: divided by its length rather than
+// normalised, so that a direction along an axis is the axis exactly. nullopt when the points are
+// equal, or so far apart that the length overflows.
+std::optional<glm::dvec2> unit_direction(glm::dvec2 from, glm::dvec2 to) {
+    const glm::dvec2 direction = (to - from) / glm::length(to - from);
+    if (!is_finite(direction) || direction == glm::dvec2(0.0)) {
+        return std::nullopt;
+    }
+    return direction;
 }
 
 double round_to_grid(double value_m) {
@@ -88,19 +98,32 @@ geom::Wall to_geom(const doc::Wall& wall) {
             .openings = {}};
 }
 
-// Why geom cannot build `wall` among the document's walls, or empty. Only the walls sharing an end
-// with it shape its joints, so only they are given; openings do not shape joints.
+// Why geom cannot build `wall` among the document's walls, or a wall it would join; empty when it
+// can. Only the walls sharing an end with it change, so only they are given, and a problem one of
+// them has already is not the new wall's doing. Openings do not shape joints.
 std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
     std::vector<geom::Wall> walls;
+    std::vector<std::string> labels;
     for (const auto& [id, entity] : document.entities()) {
         if (const auto& other = entity.wall;
             other && (other->start_m == wall.start_m || other->start_m == wall.end_m ||
                       other->end_m == wall.start_m || other->end_m == wall.end_m)) {
             walls.push_back(to_geom(*other));
+            labels.push_back(other->label);
         }
     }
+    const std::vector<geom::BuiltWall> before = geom::wall_meshes(walls);
     walls.push_back(to_geom(wall));
-    return geom::wall_meshes(walls).back().problem;
+    const std::vector<geom::BuiltWall> after = geom::wall_meshes(walls);
+    if (!after.back().problem.empty()) {
+        return after.back().problem;
+    }
+    for (std::size_t i = 0; i < before.size(); ++i) {
+        if (before[i].problem.empty() && !after[i].problem.empty()) {
+            return "Wall " + labels[i] + " could not be built with this wall: " + after[i].problem;
+        }
+    }
+    return {};
 }
 
 // The room the closed chain of walls through `corners` encloses, or why it encloses none.
@@ -117,10 +140,12 @@ std::variant<doc::Room, std::string> enclosed_room(std::vector<doc::Vec2> corner
     } catch (const std::invalid_argument&) {
         return std::string("These walls cross one another, so they enclose no room.");
     }
-    double twice_area = 0.0; // the shoelace formula: positive when anticlockwise
-    for (std::size_t i = 0; i < outline.size(); ++i) {
-        const glm::dvec2 a = outline[i];
-        const glm::dvec2 b = outline[(i + 1) % outline.size()];
+    // The shoelace formula, positive when anticlockwise, from the first corner as geom measures
+    // it, so that the terms stay small far from the origin.
+    double twice_area = 0.0;
+    for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
+        const glm::dvec2 a = outline[i] - outline[0];
+        const glm::dvec2 b = outline[i + 1] - outline[0];
         twice_area += a.x * b.y - b.x * a.y;
     }
     if (twice_area < 0.0) {
@@ -187,10 +212,8 @@ ToolResponse WallTool::on_pointer(const PointerEvent& pointer, const doc::Docume
     }
     pointer_ = Pointer{*point, pointer.modifiers.snap_off};
     if (move) {
-        update_view(document);
-        ToolResponse response;
-        response.handled = !starts_.empty();
-        return response;
+        update_view(document, snapped);
+        return starts_.empty() ? ToolResponse{} : handled();
     }
     return click(snapped.value(), document);
 }
@@ -234,13 +257,8 @@ ToolResponse WallTool::on_typed(const TypedValue& typed, const doc::Document& do
     glm::dvec2 direction = reference_direction();
     if (pointer_) {
         const Snapped snapped = snap(pointer_->point_m, pointer_->snap_off, document);
-        if (snapped.direction) {
-            direction = *snapped.direction;
-        } else if (const glm::dvec2 towards =
-                       (snapped.point - start) / glm::length(snapped.point - start);
-                   is_finite(towards) && towards != glm::dvec2(0.0)) {
-            direction = towards; // not at the start, nor so far that its length overflows
-        }
+        direction = snapped.direction ? *snapped.direction
+                                      : unit_direction(start, snapped.point).value_or(direction);
     }
     const glm::dvec2 end = start + direction * typed.value_m;
     if (!is_finite(end)) {
@@ -274,11 +292,10 @@ ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document
     const doc::Uuid id = next_id_ ? *next_id_ : ids_->next();
     next_id_.reset();
     transaction.add_entity(id, std::move(entity));
-    walls_.push_back(id);
-    starts_.push_back(end);
-
-    if (closes) {
-        starts_.pop_back(); // the first start again
+    if (!closes) {
+        walls_.push_back(id);
+        starts_.push_back(end);
+    } else {
         auto room = enclosed_room(starts_, settings_.height_m);
         if (auto* problem = std::get_if<std::string>(&room)) {
             response.warning = std::move(*problem);
@@ -296,7 +313,7 @@ ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document
 
 WallTool::Snapped WallTool::snap(glm::dvec2 point, bool snap_off,
                                  const doc::Document& document) const {
-    Snapped snapped{.point = point, .end = {}, .direction = {}, .guide = {}};
+    Snapped snapped{.point = point, .direction = {}, .guide = {}};
     if (snap_off) {
         return snapped;
     }
@@ -305,8 +322,7 @@ WallTool::Snapped WallTool::snap(glm::dvec2 point, bool snap_off,
 
     if (const std::optional<doc::Vec2> end =
             nearest_end(document, point, wall_endpoint_snap_m, start)) {
-        snapped.point = detail::to_glm(*end);
-        snapped.end = end;
+        snapped.point = detail::to_glm(*end); // copied exactly: value() gives *end back
         snapped.guide = Guide{.kind = GuideKind::endpoint,
                               .from_m = on_floor(point),
                               .to_m = on_floor(snapped.point),
@@ -355,26 +371,27 @@ doc::Entity WallTool::new_wall(const doc::Document& document, const doc::Vec2& s
 }
 
 glm::dvec2 WallTool::reference_direction() const {
-    if (starts_.size() >= 2) {
-        // Divided by its length rather than normalised, so that a wall along an axis gives the
-        // axis exactly.
-        const glm::dvec2 previous =
-            detail::to_glm(starts_.back()) - detail::to_glm(starts_[starts_.size() - 2]);
-        if (const glm::dvec2 direction = previous / glm::length(previous);
-            is_finite(direction) && direction != glm::dvec2(0.0)) {
-            return direction;
-        }
+    const glm::dvec2 x_axis{1.0, 0.0};
+    if (starts_.size() < 2) {
+        return x_axis;
     }
-    return {1.0, 0.0};
+    return unit_direction(detail::to_glm(starts_[starts_.size() - 2]),
+                          detail::to_glm(starts_.back()))
+        .value_or(x_axis);
 }
 
 void WallTool::update_view(const doc::Document& document) {
-    preview_ = {};
-    guides_.clear();
     if (!pointer_) {
+        preview_ = {};
+        guides_.clear();
         return;
     }
-    const Snapped snapped = snap(pointer_->point_m, pointer_->snap_off, document);
+    update_view(document, snap(pointer_->point_m, pointer_->snap_off, document));
+}
+
+void WallTool::update_view(const doc::Document& document, const Snapped& snapped) {
+    preview_ = {};
+    guides_.clear();
     if (snapped.guide) {
         guides_.push_back(*snapped.guide);
     }

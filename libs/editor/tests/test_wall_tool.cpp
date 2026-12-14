@@ -1210,6 +1210,28 @@ TEST_CASE("refusals: a wall geom refuses, meeting another at under 2.3 degrees, 
     CHECK(b.label == "B");
 }
 
+TEST_CASE("refusals: a wall whose joint would leave an existing wall unbuildable is not added, and "
+          "the warning names that wall with geom's sentence for it",
+          "[editor][wall_tool]") {
+    Session s;
+    // Wall A is 6 cm long: the joint of a wall at about 21 degrees to it reaches past its far end.
+    add_wall(s, {0.0, 0.0}, {0.06, 0.0}, "A");
+    const doc::Wall a = newest_wall(s.document());
+    const doc::Wall added = drawn_wall(a.end_m, {-1.0, 0.4});
+    const std::vector<geom::BuiltWall> built =
+        geom::wall_meshes(std::vector<geom::Wall>{to_geom(a), to_geom(added)});
+    REQUIRE(geom::wall_meshes(std::vector<geom::Wall>{to_geom(a)}).front().problem.empty());
+    REQUIRE(built.back().problem.empty());
+    REQUIRE_FALSE(built.front().problem.empty());
+
+    check_nothing_finished(s.send(press_at(0.06, 0.0)));
+    const Step refused = s.send(press_at(-1.0, 0.4, snap_off));
+    CHECK(refused.handled);
+    CHECK_FALSE(refused.transaction.has_value());
+    CHECK(refused.warning == "Wall A could not be built with this wall: " + built.front().problem);
+    CHECK(wall_ids(s.document()).size() == 1);
+}
+
 // ---- Escape, Backspace and cancel ------------------------------------------------------------
 
 TEST_CASE("Escape ends the chain and the walls drawn stay; with no chain it is not handled",

@@ -121,13 +121,12 @@ class WallTool final : public Tool {
     void cancel() override;
 
   private:
-    // A point, snapped.
+    // A point, snapped; an existing wall's end it snapped to is copied into it exactly.
     struct Snapped {
         glm::dvec2 point{0.0};
-        std::optional<doc::Vec2> end;        // an existing wall's end, to be copied
         std::optional<glm::dvec2> direction; // the direction snapped to, of unit length
         std::optional<Guide> guide;
-        doc::Vec2 value() const { return end ? *end : doc::Vec2{point.x, point.y}; }
+        doc::Vec2 value() const { return {point.x, point.y}; }
     };
     // The last pointer position on the floor, before snapping.
     struct Pointer {
@@ -145,8 +144,10 @@ class WallTool final : public Tool {
     // The wall from start to end, lettered and named as the next wall of the document.
     doc::Entity new_wall(const doc::Document& document, const doc::Vec2& start,
                          const doc::Vec2& end) const;
-    // Remakes the preview and guides for the pointer and the chain as they are now.
+    // Remakes the preview and guides for the pointer and the chain as they are now; the second
+    // form with the pointer already snapped.
     void update_view(const doc::Document& document);
+    void update_view(const doc::Document& document, const Snapped& snapped);
     void end_chain();
 
     doc::IdGenerator* ids_;

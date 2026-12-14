@@ -6,6 +6,7 @@
 // half the last digit shown, unless its text is longer than parse_typed_value reads (about
 // 1e60 m and beyond) or it is too long for the unit (format_length gives "inf").
 
+#include <cs/editor/length_text.hpp>
 #include <cs/editor/tool.hpp>
 
 #include <cs/doc/document.hpp>
