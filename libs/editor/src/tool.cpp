@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -37,12 +39,18 @@ struct Unit {
     double denominator;
     double to_metres(double number) const { return number / denominator * numerator; }
 };
-constexpr std::array units{Unit{"", 1.0, 1.0}, Unit{"m", 1.0, 1.0}, Unit{"cm", 1.0, 100.0},
-                           Unit{"mm", 1.0, 1000.0}, Unit{"in", 254.0, 10000.0}};
+constexpr Unit metre{"m", 1.0, 1.0};
+constexpr Unit centimetre{"cm", 1.0, 100.0};
+constexpr Unit inch{"in", 254.0, 10000.0};
+constexpr std::array units{metre, centimetre, Unit{"mm", 1.0, 1000.0}, inch};
+
+const Unit& display_unit(doc::DisplayUnits units) {
+    return units == doc::DisplayUnits::inches ? inch : centimetre;
+}
 
 } // namespace
 
-std::optional<TypedValue> parse_typed_value(std::string_view text) {
+std::optional<TypedValue> parse_typed_value(std::string_view text, doc::DisplayUnits bare_units) {
     if (text.size() > max_typed_text_bytes) {
         return std::nullopt;
     }
@@ -77,6 +85,10 @@ std::optional<TypedValue> parse_typed_value(std::string_view text) {
     rest = trim_left(rest.substr(static_cast<std::size_t>(end - rest.data())));
 
     // Finite: from_chars refuses what a double cannot hold, and no unit is longer than a metre.
+    if (rest.empty()) {
+        typed.value_m = display_unit(bare_units).to_metres(negative ? -number : number);
+        return typed;
+    }
     for (const Unit& unit : units) {
         if (std::ranges::equal(rest, unit.name, {}, lower)) {
             typed.value_m = unit.to_metres(negative ? -number : number);
@@ -84,6 +96,31 @@ std::optional<TypedValue> parse_typed_value(std::string_view text) {
         }
     }
     return std::nullopt;
+}
+
+std::string format_length(double length_m, doc::DisplayUnits units) {
+    const Unit& unit = display_unit(units);
+    if (std::isnan(length_m)) {
+        return "nan " + std::string(unit.name);
+    }
+    // Centimetres to a millimetre, inches to a hundredth.
+    const int decimals = units == doc::DisplayUnits::inches ? 2 : 1;
+    const double number = length_m / unit.numerator * unit.denominator;
+    // The longest fixed text of a double: 309 digits, a sign, a point and the decimals.
+    std::array<char, 320> buffer{};
+    const auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), number,
+                                            std::chars_format::fixed, decimals);
+    std::string text(buffer.data(), error == std::errc{} ? end : buffer.data());
+    if (text.find('.') != std::string::npos) {
+        text.erase(text.find_last_not_of('0') + 1);
+        if (text.back() == '.') {
+            text.pop_back();
+        }
+    }
+    if (text == "-0") {
+        text = "0";
+    }
+    return text + " " + std::string(unit.name);
 }
 
 } // namespace cs::editor

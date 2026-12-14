@@ -77,16 +77,32 @@ inline constexpr std::size_t max_typed_text_bytes = 64;
 
 // Reads what a curator typed in the measurements box (as in SketchUp): an optional field, "u" or
 // "h" in either case followed by '=', then a number with an optional unit, "m", "cm", "mm" or
-// "in" (case-insensitive), metres when there is none. Spaces may surround each part. The number
-// is decimal, with an optional sign, a '.' as the decimal point and an optional exponent.
+// "in" (case-insensitive). A number without a unit is in `bare_units`, the project's display
+// units (doc::ProjectSettings::display_units), the units its guides are labelled in, so that "150"
+// typed under a "150 cm" guide is 1.50 m. Spaces may surround each part. The number is decimal,
+// with an optional sign, a '.' as the decimal point and an optional exponent.
 //
-//   "4.25"     -> length 4.25 m     "u=2.35"    -> u 2.35 m       "H = 160 cm" -> h 1.60 m
-//   "-0.5"     -> length -0.5 m     "u=2350mm"  -> u 2.35 m       "36in"       -> length 0.9144 m
+//   in centimetres:  "425"  -> length 4.25 m    "u=2.35m"  -> u 2.35 m    "H = 160 cm" -> h 1.6 m
+//                    "-50"  -> length -0.5 m    "u=2350mm" -> u 2.35 m    "36in" -> length 0.9144 m
+//   in inches:       "36"   -> length 0.9144 m  "h=60"     -> h 1.524 m   "4.25 m" -> length 4.25 m
 //
 // nullopt for anything else: empty text, an unknown field or unit, a ',' for the decimal point,
 // a number that is not finite or is beyond what a double holds either way (1e309, 1e-400), text
 // after the number, or more than max_typed_text_bytes.
-std::optional<TypedValue> parse_typed_value(std::string_view text);
+std::optional<TypedValue> parse_typed_value(std::string_view text, doc::DisplayUnits bare_units);
+
+// A length as the curator reads it in `units`, for guide labels and messages: centimetres to the
+// nearest millimetre, inches to the nearest hundredth, without trailing zeros, the number and the
+// unit parse_typed_value reads, separated by a space:
+//
+//   format_length(1.5, centimetres)    -> "150 cm"      format_length(0.9144, inches) -> "36 in"
+//   format_length(4.2556, centimetres) -> "425.6 cm"    format_length(1.0, inches)    -> "39.37 in"
+//
+// A length that rounds to zero is "0 cm", never "-0 cm". parse_typed_value reads the text back
+// to within half the last digit shown, while it is at most max_typed_text_bytes long (up to about
+// 1e60 m). A length that is not finite, or too long to be finite in the unit (beyond about
+// 1e306 m), gives "inf cm", "-inf cm" or "nan cm" (and so in inches), which it refuses.
+std::string format_length(double length_m, doc::DisplayUnits units);
 
 // The value confirmed in the measurements box with Enter, after parse_typed_value.
 struct TypedEvent {

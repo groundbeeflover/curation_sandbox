@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// The Tool interface and parse_typed_value (#66, M1-25). parse_typed_value is checked against the
-// examples and refusals tool.hpp and the issue give: "u=2.35", "h=1.60", "4.25", units, spaces,
-// case, and text a curator could type by mistake, which must be refused cleanly. The Tool
+// The Tool interface and parse_typed_value (#66, M1-25), and format_length (#73, M2-02).
+// parse_typed_value is checked against the examples and refusals tool.hpp gives: fields, units,
+// spaces, case, and text a curator could type by mistake, which must be refused cleanly. Since
+// M2-02 a number without a unit is in the project's display units (centimetres or inches), the
+// units its guides are labelled in; M1-25's cases keep their meaning with the unit written out or
+// the bare unit stated. format_length is checked against tool.hpp's examples and by reading its
+// text back with parse_typed_value. The Tool
 // interface is shown working without a window: a small tool written here, as M2's wall and
 // hanging tools will be, takes toolkit-free events and answers with a preview, guides and, when
 // an action ends, a transaction that the test commits through doc::History as one undo step. The
@@ -56,18 +60,39 @@ std::string shown(std::string_view text) {
     return text.size() <= 80 ? std::string(text) : std::string(text.substr(0, 80)) + "...";
 }
 
-void check_parses(std::string_view text, TypedField field, double value_m) {
-    INFO("text: \"" << shown(text) << "\"");
-    const std::optional<TypedValue> parsed = parse_typed_value(text);
+constexpr auto centimetres = doc::DisplayUnits::centimetres;
+constexpr auto inches = doc::DisplayUnits::inches;
+constexpr doc::DisplayUnits both_units[] = {centimetres, inches};
+
+const char* units_name(doc::DisplayUnits units) {
+    return units == centimetres ? "centimetres" : "inches";
+}
+
+// `text` read with a bare number in `bare_units`.
+void check_parses(std::string_view text, doc::DisplayUnits bare_units, TypedField field,
+                  double value_m) {
+    INFO("text: \"" << shown(text) << "\", bare units: " << units_name(bare_units));
+    const std::optional<TypedValue> parsed = parse_typed_value(text, bare_units);
     REQUIRE(parsed.has_value());
     CHECK(parsed->field == field);
     CHECK(std::isfinite(parsed->value_m));
     CHECK_THAT(parsed->value_m, WithinRel(value_m, typed_rel));
 }
 
+// `text`, whose unit is written out, read the same whatever the display units.
+void check_parses_in_both(std::string_view text, TypedField field, double value_m) {
+    for (const doc::DisplayUnits units : both_units) {
+        check_parses(text, units, field, value_m);
+    }
+}
+
+// `text` refused whatever the display units.
 void check_refused(std::string_view text) {
-    INFO("text: \"" << shown(text) << "\" (" << text.size() << " bytes)");
-    CHECK_FALSE(parse_typed_value(text).has_value());
+    for (const doc::DisplayUnits units : both_units) {
+        INFO("text: \"" << shown(text) << "\" (" << text.size()
+                        << " bytes), bare units: " << units_name(units));
+        CHECK_FALSE(parse_typed_value(text, units).has_value());
+    }
 }
 
 // ---- A tool for the test ---------------------------------------------------------------------
@@ -287,90 +312,139 @@ std::pair<doc::Uuid, doc::LuxSensor> previewed_sensor(const Tool& tool) {
 
 // ---- parse_typed_value: what it reads --------------------------------------------------------
 
-TEST_CASE("typed value: the issue's examples, 'u=2.35', 'h=1.60' and '4.25', are a field and a "
-          "value in metres",
+TEST_CASE("typed value: tool.hpp's examples in centimetres: '425', 'u=2.35m', 'H = 160 cm', "
+          "'-50', 'u=2350mm' and '36in'",
           "[editor][tool]") {
-    check_parses("u=2.35", TypedField::u, 2.35);
-    check_parses("h=1.60", TypedField::h, 1.60);
-    check_parses("4.25", TypedField::length, 4.25);
-}
-
-TEST_CASE("typed value: tool.hpp's examples, with units, signs and spaces", "[editor][tool]") {
-    check_parses("H = 160 cm", TypedField::h, 1.60);
-    check_parses("-0.5", TypedField::length, -0.5);
-    check_parses("u=2350mm", TypedField::u, 2.35);
+    check_parses("425", centimetres, TypedField::length, 4.25);
+    check_parses("u=2.35m", centimetres, TypedField::u, 2.35);
+    check_parses("H = 160 cm", centimetres, TypedField::h, 1.60);
+    check_parses("-50", centimetres, TypedField::length, -0.5);
+    check_parses("u=2350mm", centimetres, TypedField::u, 2.35);
     // The inch is 0.0254 m exactly, by definition: 36 in = 0.9144 m.
-    check_parses("36in", TypedField::length, 0.9144);
+    check_parses("36in", centimetres, TypedField::length, 0.9144);
 }
 
-TEST_CASE("typed value: units m, cm, mm and in, metres when there is none", "[editor][tool]") {
-    check_parses("4.25m", TypedField::length, 4.25);
-    check_parses("425cm", TypedField::length, 4.25);
-    check_parses("4250mm", TypedField::length, 4.25);
-    check_parses("100in", TypedField::length, 2.54);
-    check_parses("u=2.35 m", TypedField::u, 2.35);
-    check_parses("h=150cm", TypedField::h, 1.50);
-    check_parses("h=1500 mm", TypedField::h, 1.50);
-    check_parses("u = 12 in", TypedField::u, 0.3048);
+TEST_CASE("typed value: tool.hpp's examples in inches: '36', 'h=60' and '4.25 m'",
+          "[editor][tool]") {
+    check_parses("36", inches, TypedField::length, 0.9144);
+    check_parses("h=60", inches, TypedField::h, 1.524);
+    check_parses("4.25 m", inches, TypedField::length, 4.25);
+}
+
+TEST_CASE("typed value: M1-25's examples 'u=2.35', 'h=1.60' and '4.25' m, with the metres written "
+          "out, are a field and a value in metres whatever the display units",
+          "[editor][tool]") {
+    check_parses_in_both("u=2.35m", TypedField::u, 2.35);
+    check_parses_in_both("h=1.60 m", TypedField::h, 1.60);
+    check_parses_in_both("4.25 m", TypedField::length, 4.25);
+}
+
+TEST_CASE("typed value: a bare number is in the display units: '4.25' in a centimetre project is "
+          "4.25 cm, and '150' under a '150 cm' guide is 1.50 m",
+          "[editor][tool]") {
+    check_parses("4.25", centimetres, TypedField::length, 0.0425);
+    check_parses("150", centimetres, TypedField::length, 1.50);
+    // 4.25 in = 4.25 x 0.0254 m = 0.10795 m.
+    check_parses("4.25", inches, TypedField::length, 0.10795);
+    check_parses("150", inches, TypedField::length, 3.81);
+}
+
+TEST_CASE("typed value: tool.hpp's examples, with units, signs and spaces, whatever the display "
+          "units",
+          "[editor][tool]") {
+    check_parses_in_both("H = 160 cm", TypedField::h, 1.60);
+    check_parses_in_both("-0.5 m", TypedField::length, -0.5);
+    check_parses_in_both("u=2350mm", TypedField::u, 2.35);
+    check_parses_in_both("36in", TypedField::length, 0.9144);
+}
+
+TEST_CASE("typed value: units m, cm, mm and in; the display units when there is none",
+          "[editor][tool]") {
+    check_parses_in_both("4.25m", TypedField::length, 4.25);
+    check_parses_in_both("425cm", TypedField::length, 4.25);
+    check_parses_in_both("4250mm", TypedField::length, 4.25);
+    check_parses_in_both("100in", TypedField::length, 2.54);
+    check_parses_in_both("u=2.35 m", TypedField::u, 2.35);
+    check_parses_in_both("h=150cm", TypedField::h, 1.50);
+    check_parses_in_both("h=1500 mm", TypedField::h, 1.50);
+    check_parses_in_both("u = 12 in", TypedField::u, 0.3048);
+
+    // No unit: centimetres in a centimetre project ...
+    check_parses("425", centimetres, TypedField::length, 4.25);
+    check_parses("u=235", centimetres, TypedField::u, 2.35);
+    check_parses("h=150", centimetres, TypedField::h, 1.50);
+    // ... and inches in an inch project.
+    check_parses("100", inches, TypedField::length, 2.54);
+    check_parses("u = 12", inches, TypedField::u, 0.3048);
+    check_parses("h=60", inches, TypedField::h, 1.524);
 }
 
 TEST_CASE("typed value: field and unit in either case", "[editor][tool]") {
-    check_parses("U=2.35", TypedField::u, 2.35);
-    check_parses("h=1.6", TypedField::h, 1.6);
-    check_parses("H=1.6", TypedField::h, 1.6);
-    check_parses("4.25 M", TypedField::length, 4.25);
-    check_parses("160 CM", TypedField::length, 1.60);
-    check_parses("160 Cm", TypedField::length, 1.60);
-    check_parses("2350 MM", TypedField::length, 2.35);
-    check_parses("36 IN", TypedField::length, 0.9144);
-    check_parses("36 In", TypedField::length, 0.9144);
+    // Bare numbers in centimetres: 2.35 cm = 0.0235 m, 1.6 cm = 0.016 m.
+    check_parses("U=2.35", centimetres, TypedField::u, 0.0235);
+    check_parses("h=1.6", centimetres, TypedField::h, 0.016);
+    check_parses("H=1.6", centimetres, TypedField::h, 0.016);
+    check_parses_in_both("U=2.35m", TypedField::u, 2.35);
+    check_parses_in_both("4.25 M", TypedField::length, 4.25);
+    check_parses_in_both("160 CM", TypedField::length, 1.60);
+    check_parses_in_both("160 Cm", TypedField::length, 1.60);
+    check_parses_in_both("2350 MM", TypedField::length, 2.35);
+    check_parses_in_both("36 IN", TypedField::length, 0.9144);
+    check_parses_in_both("36 In", TypedField::length, 0.9144);
 }
 
 TEST_CASE("typed value: spaces may surround each part", "[editor][tool]") {
-    check_parses("  4.25", TypedField::length, 4.25);
-    check_parses("4.25  ", TypedField::length, 4.25);
-    check_parses(" 4.25 m ", TypedField::length, 4.25);
-    check_parses("u =2.35", TypedField::u, 2.35);
-    check_parses("u= 2.35", TypedField::u, 2.35);
-    check_parses("  u  =  2.35  cm  ", TypedField::u, 0.0235);
-    check_parses(" h=1.60 ", TypedField::h, 1.60);
+    // Bare numbers in centimetres.
+    check_parses("  425", centimetres, TypedField::length, 4.25);
+    check_parses("425  ", centimetres, TypedField::length, 4.25);
+    check_parses("u =235", centimetres, TypedField::u, 2.35);
+    check_parses("u= 235", centimetres, TypedField::u, 2.35);
+    check_parses(" h=160 ", centimetres, TypedField::h, 1.60);
+    check_parses_in_both(" 4.25 m ", TypedField::length, 4.25);
+    check_parses_in_both("  u  =  2.35  cm  ", TypedField::u, 0.0235);
 }
 
 TEST_CASE("typed value: a decimal number with an optional sign, '.' and exponent; zero and "
           "negative values are kept for the tool to judge",
           "[editor][tool]") {
-    check_parses("+4.25", TypedField::length, 4.25);
-    check_parses("u=-0.10", TypedField::u, -0.10);
-    check_parses("h=-1", TypedField::h, -1.0);
-    check_parses("0", TypedField::length, 0.0);
-    check_parses("u=0", TypedField::u, 0.0);
-    check_parses("-0", TypedField::length, 0.0);
-    check_parses("2", TypedField::length, 2.0);
-    check_parses("2.5e-1", TypedField::length, 0.25);
-    check_parses("4.25E0 m", TypedField::length, 4.25);
-    check_parses("1e3 mm", TypedField::length, 1.0);
-    check_parses("1e3mm", TypedField::length, 1.0);
-    check_parses("u=2.35e2 cm", TypedField::u, 2.35);
+    // Bare numbers in centimetres.
+    check_parses("+425", centimetres, TypedField::length, 4.25);
+    check_parses("u=-10", centimetres, TypedField::u, -0.10);
+    check_parses("h=-100", centimetres, TypedField::h, -1.0);
+    check_parses("0", centimetres, TypedField::length, 0.0);
+    check_parses("u=0", centimetres, TypedField::u, 0.0);
+    check_parses("-0", centimetres, TypedField::length, 0.0);
+    check_parses("200", centimetres, TypedField::length, 2.0);
+    check_parses("2.5e1", centimetres, TypedField::length, 0.25);
+    check_parses("4.25E2", centimetres, TypedField::length, 4.25);
+    // And in inches: 2.5e-1 in = 0.00635 m.
+    check_parses("2.5e-1", inches, TypedField::length, 0.00635);
+    check_parses("+0.5", inches, TypedField::length, 0.0127);
+    check_parses_in_both("4.25E0 m", TypedField::length, 4.25);
+    check_parses_in_both("1e3 mm", TypedField::length, 1.0);
+    check_parses_in_both("1e3mm", TypedField::length, 1.0);
+    check_parses_in_both("u=2.35e2 cm", TypedField::u, 2.35);
 }
 
 TEST_CASE("typed value: the largest finite double is read, and stays finite in metres",
           "[editor][tool]") {
     constexpr double max = std::numeric_limits<double>::max();
-    check_parses("1.7976931348623157e308", TypedField::length, max);
-    check_parses("-1.7976931348623157e308 m", TypedField::length, -max);
+    check_parses_in_both("-1.7976931348623157e308 m", TypedField::length, -max);
     // Every unit's factor is at most 1, so no unit can take a finite number to infinity: in inches
-    // the largest double is max x 0.0254 m.
-    check_parses("1.7976931348623157e308 in", TypedField::length, max * 0.0254);
+    // the largest double is max x 0.0254 m, in centimetres max x 0.01 m.
+    check_parses_in_both("1.7976931348623157e308 in", TypedField::length, max * 0.0254);
+    check_parses("1.7976931348623157e308", centimetres, TypedField::length, max * 0.01);
+    check_parses("1.7976931348623157e308", inches, TypedField::length, max * 0.0254);
 }
 
 TEST_CASE("typed value: text of max_typed_text_bytes is read, one byte more is refused",
           "[editor][tool]") {
     REQUIRE(max_typed_text_bytes == 64);
-    const std::string at_limit = std::string(max_typed_text_bytes - 4, ' ') + "4.25";
+    const std::string at_limit = std::string(max_typed_text_bytes - 3, ' ') + "425";
     REQUIRE(at_limit.size() == max_typed_text_bytes);
-    check_parses(at_limit, TypedField::length, 4.25);
+    check_parses(at_limit, centimetres, TypedField::length, 4.25);
 
-    const std::string over_limit = std::string(max_typed_text_bytes - 3, ' ') + "4.25";
+    const std::string over_limit = std::string(max_typed_text_bytes - 2, ' ') + "425";
     REQUIRE(over_limit.size() == max_typed_text_bytes + 1);
     check_refused(over_limit);
 
@@ -491,6 +565,147 @@ TEST_CASE("typed value: malformed numbers are refused", "[editor][tool]") {
     check_refused("1e+");
     check_refused("e5");
     check_refused("u=e5");
+}
+
+// ---- format_length ---------------------------------------------------------------------------
+
+namespace {
+
+// Whether `text` is a length as format_length writes it: an optional '-', a whole number without
+// leading zeros, then optionally '.' and 1 to `max_decimals` digits, the last of them not 0, then
+// a space and the unit; and never "-0".
+bool well_formed(const std::string& text, std::string_view unit, std::size_t max_decimals) {
+    const std::string suffix = " " + std::string(unit);
+    if (text.size() <= suffix.size() ||
+        text.compare(text.size() - suffix.size(), suffix.size(), suffix) != 0) {
+        return false;
+    }
+    std::string_view number(text.data(), text.size() - suffix.size());
+    if (number == "-0") {
+        return false;
+    }
+    if (!number.empty() && number.front() == '-') {
+        number.remove_prefix(1);
+    }
+    const std::size_t point = number.find('.');
+    const std::string_view whole = number.substr(0, point);
+    const auto all_digits = [](std::string_view digits) {
+        return !digits.empty() && digits.find_first_not_of("0123456789") == std::string_view::npos;
+    };
+    if (!all_digits(whole) || (whole.size() > 1 && whole.front() == '0')) {
+        return false;
+    }
+    if (point == std::string_view::npos) {
+        return true;
+    }
+    const std::string_view decimals = number.substr(point + 1);
+    return all_digits(decimals) && decimals.size() <= max_decimals && decimals.back() != '0';
+}
+
+} // namespace
+
+TEST_CASE("format_length: tool.hpp's examples: 150 cm, 425.6 cm, 36 in, 39.37 in",
+          "[editor][tool]") {
+    CHECK(format_length(1.5, centimetres) == "150 cm");
+    // 425.56 cm to the nearest millimetre.
+    CHECK(format_length(4.2556, centimetres) == "425.6 cm");
+    CHECK(format_length(0.9144, inches) == "36 in");
+    // 1 m = 39.370 in to the nearest hundredth.
+    CHECK(format_length(1.0, inches) == "39.37 in");
+}
+
+TEST_CASE("format_length: centimetres to the nearest millimetre and inches to the nearest "
+          "hundredth, trailing zeros dropped",
+          "[editor][tool]") {
+    CHECK(format_length(1.0, centimetres) == "100 cm");
+    CHECK(format_length(4.25, centimetres) == "425 cm");
+    CHECK(format_length(1.234, centimetres) == "123.4 cm");
+    CHECK(format_length(1.2346, centimetres) == "123.5 cm"); // 123.46 cm
+    CHECK(format_length(1.2341, centimetres) == "123.4 cm"); // 123.41 cm
+    CHECK(format_length(0.001, centimetres) == "0.1 cm");
+    CHECK(format_length(0.0004, centimetres) == "0 cm"); // 0.04 cm
+    CHECK(format_length(0.0254, inches) == "1 in");
+    CHECK(format_length(0.0381, inches) == "1.5 in");  // 1.5 in
+    CHECK(format_length(0.05334, inches) == "2.1 in"); // 2.1 in
+    CHECK(format_length(0.3048, inches) == "12 in");   // a foot
+    CHECK(format_length(3.0, inches) == "118.11 in");  // 118.1102 in
+    CHECK(format_length(2.0, inches) == "78.74 in");   // 78.7402 in
+    CHECK(format_length(0.00001, inches) == "0 in");   // 0.0004 in
+    // Negative lengths keep their sign.
+    CHECK(format_length(-0.5, centimetres) == "-50 cm");
+    CHECK(format_length(-0.9144, inches) == "-36 in");
+}
+
+TEST_CASE("format_length: a length that rounds to zero is 0, never -0", "[editor][tool]") {
+    CHECK(format_length(0.0, centimetres) == "0 cm");
+    CHECK(format_length(-0.0, centimetres) == "0 cm");
+    CHECK(format_length(-0.0004, centimetres) == "0 cm"); // -0.04 cm
+    CHECK(format_length(-1e-300, centimetres) == "0 cm");
+    CHECK(format_length(-std::numeric_limits<double>::denorm_min(), centimetres) == "0 cm");
+    CHECK(format_length(0.0, inches) == "0 in");
+    CHECK(format_length(-0.0, inches) == "0 in");
+    CHECK(format_length(-0.0001, inches) == "0 in"); // -0.0039 in
+    CHECK(format_length(-1e-300, inches) == "0 in");
+}
+
+TEST_CASE("format_length: a length that is not finite is inf, -inf or nan, which "
+          "parse_typed_value refuses",
+          "[editor][tool]") {
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(format_length(inf, centimetres) == "inf cm");
+    CHECK(format_length(-inf, centimetres) == "-inf cm");
+    CHECK(format_length(nan, centimetres) == "nan cm");
+    CHECK(format_length(inf, inches) == "inf in");
+    CHECK(format_length(-inf, inches) == "-inf in");
+    CHECK(format_length(nan, inches) == "nan in");
+    for (const doc::DisplayUnits units : both_units) {
+        for (const double x : {inf, -inf, nan}) {
+            const std::string text = format_length(x, units);
+            INFO("text: \"" << text << "\"");
+            CHECK_FALSE(parse_typed_value(text, units).has_value());
+            CHECK_FALSE(
+                parse_typed_value(text, units == centimetres ? inches : centimetres).has_value());
+        }
+    }
+}
+
+TEST_CASE("format_length: parse_typed_value reads the text back to within half the last digit "
+          "shown, in either display units, for lengths from 0.1 mm to 10 km of either sign",
+          "[editor][tool]") {
+    // Half the resolution: half a millimetre in centimetres, half a hundredth of an inch in
+    // inches. Dropping trailing zeros loses nothing, so the bound holds for every text. To it is
+    // added 1e-9 m for the rounding of the conversions to and from the display units: a few ulps
+    // of a 1e6 cm number, about 1e-10 cm, at most.
+    constexpr double conversion_m = 1e-9;
+    struct Units {
+        doc::DisplayUnits units;
+        std::string_view unit;
+        std::size_t max_decimals;
+        double half_resolution_m;
+    };
+    const Units all[] = {{centimetres, "cm", 1, 0.0005}, {inches, "in", 2, 0.0254 * 0.005}};
+
+    cs::Rng rng(cs::hash_seed(73, 0, 0, 0, 1));
+    for (int i = 0; i < 2000; ++i) {
+        // Log-uniform over 1e-4 to 1e4 m, either sign.
+        const double magnitude_m = std::pow(10.0, -4.0 + 8.0 * rng.next_double());
+        const double x = rng.next_double() < 0.5 ? -magnitude_m : magnitude_m;
+        for (const Units& u : all) {
+            const std::string text = format_length(x, u.units);
+            INFO("x = " << x << " m, text \"" << text << "\"");
+            CHECK(well_formed(text, u.unit, u.max_decimals));
+            const std::optional<TypedValue> back = parse_typed_value(text, u.units);
+            REQUIRE(back.has_value());
+            CHECK(back->field == TypedField::length);
+            CHECK_THAT(back->value_m, WithinAbs(x, u.half_resolution_m + conversion_m));
+            // The unit is written, so the other display units read it the same.
+            const std::optional<TypedValue> other =
+                parse_typed_value(text, u.units == centimetres ? inches : centimetres);
+            REQUIRE(other.has_value());
+            CHECK(other->value_m == back->value_m);
+        }
+    }
 }
 
 // ---- The Tool interface ----------------------------------------------------------------------
@@ -656,7 +871,7 @@ TEST_CASE("tool: a typed value from parse_typed_value goes in as an event, and E
                 .handled);
 
     // "h = 85 cm": a sensor at desk height.
-    const std::optional<TypedValue> typed = parse_typed_value("h = 85 cm");
+    const std::optional<TypedValue> typed = parse_typed_value("h = 85 cm", centimetres);
     REQUIRE(typed.has_value());
     const ToolResponse set = tool.handle(TypedEvent{.value = *typed}, history.document());
     CHECK(set.handled);
@@ -665,7 +880,8 @@ TEST_CASE("tool: a typed value from parse_typed_value goes in as an event, and E
     check_position(previewed_sensor(tool).second.position_m, {2.0, 1.0, 0.85});
 
     // A value the tool judges wrong comes back with a warning for the status bar.
-    const std::optional<TypedValue> below = parse_typed_value("h=-0.2");
+    // "h=-20": -20 cm, in a centimetre project.
+    const std::optional<TypedValue> below = parse_typed_value("h=-20", centimetres);
     REQUIRE(below.has_value());
     const ToolResponse kept = tool.handle(TypedEvent{.value = *below}, history.document());
     CHECK(kept.handled);
@@ -675,7 +891,7 @@ TEST_CASE("tool: a typed value from parse_typed_value goes in as an event, and E
     REQUIRE(tool.handle(TypedEvent{.value = *typed}, history.document()).handled);
 
     // A field this tool does not use goes elsewhere.
-    const std::optional<TypedValue> along = parse_typed_value("u=2.35");
+    const std::optional<TypedValue> along = parse_typed_value("u=235", centimetres);
     REQUIRE(along.has_value());
     CHECK_FALSE(tool.handle(TypedEvent{.value = *along}, history.document()).handled);
 

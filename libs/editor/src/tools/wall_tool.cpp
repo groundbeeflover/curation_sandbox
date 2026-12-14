@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include <cs/editor/tools/wall_tool.hpp>
+
+#include "commands/common.hpp"
+
+#include <cs/doc/transaction.hpp>
+#include <cs/geom/room.hpp>
+#include <cs/geom/walls.hpp>
+
+#include <glm/geometric.hpp>
+#include <glm/vec3.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace cs::editor {
+
+namespace {
+
+ToolResponse handled(std::string warning = {}) {
+    ToolResponse response;
+    response.handled = true;
+    response.warning = std::move(warning);
+    return response;
+}
+
+bool is_finite(glm::dvec2 v) {
+    return std::isfinite(v.x) && std::isfinite(v.y);
+}
+
+// Where the pointer's ray, coming from above, meets the floor (z = 0).
+std::optional<glm::dvec2> floor_point(const PointerEvent& pointer) {
+    const glm::dvec3 origin = pointer.ray_origin_m;
+    const glm::dvec3 direction = pointer.ray_direction;
+    if (!(origin.z >= 0.0) || !(direction.z < 0.0)) {
+        return std::nullopt;
+    }
+    const double t = -origin.z / direction.z;
+    const glm::dvec2 point{origin.x + direction.x * t, origin.y + direction.y * t};
+    return is_finite(point) ? std::optional(point) : std::nullopt;
+}
+
+glm::dvec3 on_floor(glm::dvec2 point) {
+    return {point.x, point.y, 0.0};
+}
+
+double round_to_grid(double value_m) {
+    const double steps_per_m = std::round(1.0 / wall_grid_m);
+    return std::round(value_m * steps_per_m) / steps_per_m;
+}
+
+// The end of a wall of the document nearest `point`, within `within_m`, other than `except`; of
+// ends equally near, the first in the document's order. nullopt when there is none.
+std::optional<doc::Vec2> nearest_end(const doc::Document& document, glm::dvec2 point,
+                                     double within_m, const std::optional<doc::Vec2>& except) {
+    std::optional<doc::Vec2> nearest;
+    double nearest_m = within_m;
+    for (const auto& [id, entity] : document.entities()) {
+        if (!entity.wall) {
+            continue;
+        }
+        for (const doc::Vec2& end : {entity.wall->start_m, entity.wall->end_m}) {
+            if (end == except) {
+                continue;
+            }
+            const double distance_m = glm::distance(point, detail::to_glm(end));
+            if (nearest ? distance_m < nearest_m : distance_m <= nearest_m) {
+                nearest = end;
+                nearest_m = distance_m;
+            }
+        }
+    }
+    return nearest;
+}
+
+geom::Wall to_geom(const doc::Wall& wall) {
+    return {.start_m = detail::to_glm(wall.start_m),
+            .end_m = detail::to_glm(wall.end_m),
+            .height_m = wall.height_m,
+            .thickness_m = wall.thickness_m,
+            .openings = {}};
+}
+
+// Why geom cannot build `wall` among the document's walls, or empty. Only the walls sharing an end
+// with it shape its joints, so only they are given; openings do not shape joints.
+std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
+    std::vector<geom::Wall> walls;
+    for (const auto& [id, entity] : document.entities()) {
+        if (const auto& other = entity.wall;
+            other && (other->start_m == wall.start_m || other->start_m == wall.end_m ||
+                      other->end_m == wall.start_m || other->end_m == wall.end_m)) {
+            walls.push_back(to_geom(*other));
+        }
+    }
+    walls.push_back(to_geom(wall));
+    return geom::wall_meshes(walls).back().problem;
+}
+
+// The room the closed chain of walls through `corners` encloses, or why it encloses none.
+std::variant<doc::Room, std::string> enclosed_room(std::vector<doc::Vec2> corners,
+                                                   double height_m) {
+    if (corners.size() > geom::max_outline_points) {
+        return "A room has at most " + std::to_string(geom::max_outline_points) +
+               " corners, so these walls enclose no room.";
+    }
+    std::vector<glm::dvec2> outline(corners.size());
+    std::ranges::transform(corners, outline.begin(), detail::to_glm);
+    try {
+        geom::triangulate_outline(outline);
+    } catch (const std::invalid_argument&) {
+        return std::string("These walls cross one another, so they enclose no room.");
+    }
+    double twice_area = 0.0; // the shoelace formula: positive when anticlockwise
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const glm::dvec2 a = outline[i];
+        const glm::dvec2 b = outline[(i + 1) % outline.size()];
+        twice_area += a.x * b.y - b.x * a.y;
+    }
+    if (twice_area < 0.0) {
+        std::ranges::reverse(corners);
+    }
+    doc::Room room;
+    room.outline_m = std::move(corners);
+    room.floor_height_m = 0.0;
+    room.ceiling_height_m = height_m;
+    return room;
+}
+
+} // namespace
+
+WallTool::WallTool(doc::IdGenerator& ids, WallToolSettings settings)
+    : ids_(&ids), settings_(settings) {
+    detail::check_length("WallTool", "the height", settings.height_m);
+    detail::check_length("WallTool", "the thickness", settings.thickness_m);
+}
+
+ToolResponse WallTool::handle(const InputEvent& event, const doc::Document& document) {
+    if (const auto* pointer = std::get_if<PointerEvent>(&event)) {
+        return on_pointer(*pointer, document);
+    }
+    if (const auto* key = std::get_if<KeyEvent>(&event)) {
+        return on_key(key->key, document);
+    }
+    return on_typed(std::get<TypedEvent>(event).value, document);
+}
+
+Preview WallTool::preview() const {
+    return preview_;
+}
+
+std::vector<Guide> WallTool::guides() const {
+    return guides_;
+}
+
+void WallTool::cancel() {
+    end_chain();
+    pointer_.reset();
+    preview_ = {};
+    guides_.clear();
+}
+
+void WallTool::end_chain() {
+    starts_.clear();
+    walls_.clear();
+}
+
+ToolResponse WallTool::on_pointer(const PointerEvent& pointer, const doc::Document& document) {
+    const bool move = pointer.action == PointerAction::move;
+    if (!move &&
+        (pointer.action != PointerAction::press || pointer.button != PointerButton::primary)) {
+        return {};
+    }
+    const std::optional<glm::dvec2> point = floor_point(pointer);
+    if (!point) {
+        return {};
+    }
+    const Snapped snapped = snap(*point, pointer.modifiers.snap_off, document);
+    if (!is_finite(snapped.point)) {
+        return {};
+    }
+    pointer_ = Pointer{*point, pointer.modifiers.snap_off};
+    if (move) {
+        update_view(document);
+        ToolResponse response;
+        response.handled = !starts_.empty();
+        return response;
+    }
+    return click(snapped.value(), document);
+}
+
+ToolResponse WallTool::on_key(Key key, const doc::Document& document) {
+    if (key == Key::enter) {
+        if (!pointer_) {
+            return {};
+        }
+        return click(snap(pointer_->point_m, pointer_->snap_off, document).value(), document);
+    }
+    if (starts_.empty()) {
+        return {};
+    }
+    if (key == Key::escape || walls_.empty()) {
+        end_chain(); // Escape, or Backspace with only a start
+        update_view(document);
+        return handled();
+    }
+    // Backspace: the wall being drawn starts where the last wall drawn started.
+    const doc::Uuid last = walls_.back();
+    walls_.pop_back();
+    starts_.pop_back();
+    ToolResponse response = handled();
+    if (document.find_entity(last) != nullptr) {
+        response.transaction.emplace(document, "Take back wall");
+        response.transaction->remove_entity(last);
+    }
+    update_view(document);
+    return response;
+}
+
+ToolResponse WallTool::on_typed(const TypedValue& typed, const doc::Document& document) {
+    if (starts_.empty() || typed.field != TypedField::length) {
+        return {};
+    }
+    if (!(typed.value_m > 0.0)) {
+        return handled("A wall must be longer than 0: type a length greater than 0.");
+    }
+    const glm::dvec2 start = detail::to_glm(starts_.back());
+    glm::dvec2 direction = reference_direction();
+    if (pointer_) {
+        const Snapped snapped = snap(pointer_->point_m, pointer_->snap_off, document);
+        if (snapped.direction) {
+            direction = *snapped.direction;
+        } else if (const glm::dvec2 towards =
+                       (snapped.point - start) / glm::length(snapped.point - start);
+                   is_finite(towards) && towards != glm::dvec2(0.0)) {
+            direction = towards; // not at the start, nor so far that its length overflows
+        }
+    }
+    const glm::dvec2 end = start + direction * typed.value_m;
+    if (!is_finite(end)) {
+        return handled("That length is too long for a wall.");
+    }
+    const std::optional<doc::Vec2> join =
+        nearest_end(document, end, wall_typed_join_m, starts_.back());
+    return click(join ? *join : doc::Vec2{end.x, end.y}, document);
+}
+
+ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document) {
+    if (starts_.empty()) {
+        starts_.push_back(end);
+        update_view(document);
+        return handled();
+    }
+    const doc::Vec2 start = starts_.back();
+    if (end == start) {
+        return handled("A wall needs two different ends: end it away from where it starts.");
+    }
+
+    doc::Entity entity = new_wall(document, start, end);
+    if (std::string problem = wall_problem(document, *entity.wall); !problem.empty()) {
+        return handled(std::move(problem));
+    }
+
+    const bool closes = end == starts_.front() && walls_.size() >= 2;
+    ToolResponse response = handled();
+    doc::Transaction& transaction =
+        response.transaction.emplace(document, closes ? "Draw wall and room" : "Draw wall");
+    const doc::Uuid id = next_id_ ? *next_id_ : ids_->next();
+    next_id_.reset();
+    transaction.add_entity(id, std::move(entity));
+    walls_.push_back(id);
+    starts_.push_back(end);
+
+    if (closes) {
+        starts_.pop_back(); // the first start again
+        auto room = enclosed_room(starts_, settings_.height_m);
+        if (auto* problem = std::get_if<std::string>(&room)) {
+            response.warning = std::move(*problem);
+        } else {
+            doc::Entity room_entity;
+            room_entity.name = "Room";
+            room_entity.room = std::move(std::get<doc::Room>(room));
+            transaction.add_entity(ids_->next(), std::move(room_entity));
+        }
+        end_chain();
+    }
+    update_view(document);
+    return response;
+}
+
+WallTool::Snapped WallTool::snap(glm::dvec2 point, bool snap_off,
+                                 const doc::Document& document) const {
+    Snapped snapped{.point = point, .end = {}, .direction = {}, .guide = {}};
+    if (snap_off) {
+        return snapped;
+    }
+    const std::optional<doc::Vec2> start =
+        starts_.empty() ? std::nullopt : std::optional(starts_.back());
+
+    if (const std::optional<doc::Vec2> end =
+            nearest_end(document, point, wall_endpoint_snap_m, start)) {
+        snapped.point = detail::to_glm(*end);
+        snapped.end = end;
+        snapped.guide = Guide{.kind = GuideKind::endpoint,
+                              .from_m = on_floor(point),
+                              .to_m = on_floor(snapped.point),
+                              .label = {}};
+        return snapped;
+    }
+
+    if (start) {
+        const glm::dvec2 from = detail::to_glm(*start);
+        const glm::dvec2 offset = point - from;
+        const double length_m = glm::length(offset);
+        const glm::dvec2 ahead = reference_direction();
+        const std::array<glm::dvec2, 4> axes{
+            {ahead, {-ahead.y, ahead.x}, -ahead, {ahead.y, -ahead.x}}};
+        for (const glm::dvec2& axis : axes) {
+            // Within the angle when the length along the axis is at least length * cos(angle).
+            if (const double along_m = glm::dot(offset, axis);
+                length_m > 0.0 && along_m >= length_m * std::cos(wall_direction_snap_rad)) {
+                snapped.point = from + axis * round_to_grid(along_m);
+                snapped.direction = axis;
+                snapped.guide = Guide{.kind = GuideKind::direction,
+                                      .from_m = on_floor(from),
+                                      .to_m = on_floor(snapped.point),
+                                      .label = {}};
+                return snapped;
+            }
+        }
+    }
+
+    snapped.point = {round_to_grid(point.x), round_to_grid(point.y)};
+    return snapped;
+}
+
+doc::Entity WallTool::new_wall(const doc::Document& document, const doc::Vec2& start,
+                               const doc::Vec2& end) const {
+    std::string label = unused_wall_labels(document, 1).front();
+    doc::Entity entity;
+    entity.name = "Wall " + label;
+    doc::Wall& wall = entity.wall.emplace();
+    wall.start_m = start;
+    wall.end_m = end;
+    wall.height_m = settings_.height_m;
+    wall.thickness_m = settings_.thickness_m;
+    wall.label = std::move(label);
+    return entity;
+}
+
+glm::dvec2 WallTool::reference_direction() const {
+    if (starts_.size() >= 2) {
+        // Divided by its length rather than normalised, so that a wall along an axis gives the
+        // axis exactly.
+        const glm::dvec2 previous =
+            detail::to_glm(starts_.back()) - detail::to_glm(starts_[starts_.size() - 2]);
+        if (const glm::dvec2 direction = previous / glm::length(previous);
+            is_finite(direction) && direction != glm::dvec2(0.0)) {
+            return direction;
+        }
+    }
+    return {1.0, 0.0};
+}
+
+void WallTool::update_view(const doc::Document& document) {
+    preview_ = {};
+    guides_.clear();
+    if (!pointer_) {
+        return;
+    }
+    const Snapped snapped = snap(pointer_->point_m, pointer_->snap_off, document);
+    if (snapped.guide) {
+        guides_.push_back(*snapped.guide);
+    }
+    if (starts_.empty() || snapped.value() == starts_.back()) {
+        return;
+    }
+    const glm::dvec2 start = detail::to_glm(starts_.back());
+    guides_.push_back(Guide{.kind = GuideKind::length,
+                            .from_m = on_floor(start),
+                            .to_m = on_floor(snapped.point),
+                            .label = format_length(glm::distance(start, snapped.point),
+                                                   document.settings().display_units)});
+
+    if (!next_id_) {
+        next_id_ = ids_->next();
+    }
+    preview_.entities.emplace(*next_id_, new_wall(document, starts_.back(), snapped.value()));
+}
+
+} // namespace cs::editor
