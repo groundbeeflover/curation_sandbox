@@ -602,6 +602,18 @@ TEST_CASE("typed length: with the pointer not away from the start, along the ref
         check_near(b.start_m, {3.0, 4.0}, snapped_m);
         check_near(b.end_m, {6.0, 8.0}, snapped_m);
     }
+    SECTION("lengths typed one after another without moving: on along the previous wall, not "
+            "back towards the pointer aimed from the earlier start") {
+        Session s;
+        check_nothing_finished(s.send(press_at(0.0, 0.0)));
+        check_nothing_finished(s.send(move_to(3.0, 0.0)));
+        check_drew_one_wall(s.send(typed("425", centimetres)));
+        // The pointer, still at (3, 0), lies behind the new start (4.25, 0).
+        check_drew_one_wall(s.send(typed("300", centimetres)));
+        const doc::Wall& b = newest_wall(s.document());
+        check_near(b.start_m, {4.25, 0.0}, snapped_m);
+        check_near(b.end_m, {7.25, 0.0}, snapped_m);
+    }
 }
 
 TEST_CASE("typed length: a typed end within wall_typed_join_m of an existing wall's end is that "

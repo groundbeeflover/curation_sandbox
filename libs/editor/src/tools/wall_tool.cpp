@@ -109,7 +109,7 @@ std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
             other && (other->start_m == wall.start_m || other->start_m == wall.end_m ||
                       other->end_m == wall.start_m || other->end_m == wall.end_m)) {
             walls.push_back(to_geom(*other));
-            labels.push_back(other->label);
+            labels.push_back(other->label.empty() ? "A wall it joins" : "Wall " + other->label);
         }
     }
     const std::vector<geom::BuiltWall> before = geom::wall_meshes(walls);
@@ -120,7 +120,7 @@ std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
     }
     for (std::size_t i = 0; i < before.size(); ++i) {
         if (before[i].problem.empty() && !after[i].problem.empty()) {
-            return "Wall " + labels[i] + " could not be built with this wall: " + after[i].problem;
+            return labels[i] + " could not be built with this wall: " + after[i].problem;
         }
     }
     return {};
@@ -138,7 +138,7 @@ std::variant<doc::Room, std::string> enclosed_room(std::vector<doc::Vec2> corner
     try {
         geom::triangulate_outline(outline);
     } catch (const std::invalid_argument&) {
-        return std::string("These walls cross one another, so they enclose no room.");
+        return std::string("These walls cross or touch one another, so they enclose no room.");
     }
     // The shoelace formula, positive when anticlockwise, from the first corner as geom measures
     // it, so that the terms stay small far from the origin.
@@ -212,6 +212,7 @@ ToolResponse WallTool::on_pointer(const PointerEvent& pointer, const doc::Docume
     }
     pointer_ = Pointer{*point, pointer.modifiers.snap_off};
     if (move) {
+        aimed_ = !starts_.empty();
         update_view(document, snapped);
         return starts_.empty() ? ToolResponse{} : handled();
     }
@@ -237,6 +238,7 @@ ToolResponse WallTool::on_key(Key key, const doc::Document& document) {
     const doc::Uuid last = walls_.back();
     walls_.pop_back();
     starts_.pop_back();
+    aimed_ = false;
     ToolResponse response = handled();
     if (document.find_entity(last) != nullptr) {
         response.transaction.emplace(document, "Take back wall");
@@ -255,7 +257,7 @@ ToolResponse WallTool::on_typed(const TypedValue& typed, const doc::Document& do
     }
     const glm::dvec2 start = detail::to_glm(starts_.back());
     glm::dvec2 direction = reference_direction();
-    if (pointer_) {
+    if (pointer_ && aimed_) {
         const Snapped snapped = snap(pointer_->point_m, pointer_->snap_off, document);
         direction = snapped.direction ? *snapped.direction
                                       : unit_direction(start, snapped.point).value_or(direction);
@@ -272,6 +274,7 @@ ToolResponse WallTool::on_typed(const TypedValue& typed, const doc::Document& do
 ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document) {
     if (starts_.empty()) {
         starts_.push_back(end);
+        aimed_ = false;
         update_view(document);
         return handled();
     }
@@ -295,6 +298,7 @@ ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document
     if (!closes) {
         walls_.push_back(id);
         starts_.push_back(end);
+        aimed_ = false; // until the pointer moves, the next wall goes along the reference
     } else {
         auto room = enclosed_room(starts_, settings_.height_m);
         if (auto* problem = std::get_if<std::string>(&room)) {

@@ -76,11 +76,13 @@ struct WallToolSettings {
 //     nothing.
 //   - While a wall is being drawn, a primary press, or Enter, ends it at the snapped point; a
 //     TypedEvent with TypedField::length and a value > 0 ends it that far from the start along
-//     the current direction: from the start to the last snapped pointer position, or the reference
-//     direction when the pointer has not been away from the start. A typed end within
-//     wall_typed_join_m of an existing wall's end is that end, copied.
-//     The response holds a transaction named "Draw wall" that adds one entity: a doc::Wall from
-//     the start to the end, settings' height and thickness, labelled with the first of
+//     the current direction: from the start to the last snapped pointer position when the pointer
+//     has moved since the wall being drawn started (and is not at the start), or else the
+//     reference direction: lengths typed one after another without moving the pointer go on
+//     along the previous wall, never back from a pointer position aimed from an earlier start. A
+//     typed end within wall_typed_join_m of an existing wall's end is that end, copied. The
+//     response holds a transaction named "Draw wall" that adds one entity: a doc::Wall from the
+//     start to the end, settings' height and thickness, labelled with the first of
 //     unused_wall_labels and named "Wall <label>". The next wall of the chain starts at its end.
 //   - Closing a loop: when the end is exactly the chain's first start and the chain has at least
 //     two walls before this one, the same transaction, named "Draw wall and room", also adds an
@@ -160,6 +162,7 @@ class WallTool final : public Tool {
     std::optional<doc::Uuid> next_id_; // the id the next wall drawn will have
 
     std::optional<Pointer> pointer_;
+    bool aimed_ = false; // whether the pointer has moved since the wall being drawn started
     Preview preview_;
     std::vector<Guide> guides_;
 };
