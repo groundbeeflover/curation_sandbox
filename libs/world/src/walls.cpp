@@ -56,21 +56,6 @@ bool inside(std::span<const glm::dvec2> outline_m, glm::dvec2 p_m) {
     return in;
 }
 
-// Whether the point lies on the outline, within on_face_tolerance_m of one of its sides.
-bool on_outline(std::span<const glm::dvec2> outline_m, glm::dvec2 p_m) {
-    for (std::size_t i = 0, j = outline_m.size() - 1; i < outline_m.size(); j = i++) {
-        const glm::dvec2 a = outline_m[j];
-        const glm::dvec2 ab = outline_m[i] - a;
-        const double length2 = glm::dot(ab, ab);
-        const double t =
-            length2 > 0.0 ? std::clamp(glm::dot(p_m - a, ab) / length2, 0.0, 1.0) : 0.0;
-        if (glm::distance(p_m, a + ab * t) <= on_face_tolerance_m) {
-            return true;
-        }
-    }
-    return false;
-}
-
 } // namespace
 
 geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::dvec2>> floors) {
@@ -83,22 +68,28 @@ geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::d
         }
         const glm::dvec2 near = wall.start_m + along * opening.offset_m;
         const glm::dvec2 far = near + along * opening.width_m;
-        const glm::dvec2 middle = 0.5 * (near + far);
-        if (std::ranges::any_of(floors, [&](const auto& floor) {
-                return !floor.empty() && (inside(floor, middle) || on_outline(floor, middle));
-            })) {
-            continue;
+        // Each half, from the centre line to a face, unless a floor runs under its middle: a
+        // floor drawn to the centre line, or one under the whole wall.
+        for (const glm::dvec2 out : {half_across, -half_across}) {
+            const glm::dvec2 middle = 0.5 * (near + far) + 0.5 * out;
+            if (std::ranges::any_of(floors, [&](const auto& floor) {
+                    return !floor.empty() && inside(floor, middle);
+                })) {
+                continue;
+            }
+            // Anticlockwise seen from above, whichever half.
+            const std::array<glm::dvec2, 4> corners =
+                out == half_across ? std::array{near, far, far + out, near + out}
+                                   : std::array{near + out, far + out, far, near};
+            const auto first = static_cast<std::uint32_t>(mesh.positions.size());
+            for (const glm::dvec2 corner : corners) {
+                mesh.positions.emplace_back(corner, 0.0);
+                mesh.normals.emplace_back(0.0, 0.0, 1.0);
+                mesh.uvs.push_back(corner);
+            }
+            mesh.indices.insert(mesh.indices.end(),
+                                {first, first + 1, first + 2, first, first + 2, first + 3});
         }
-        // Anticlockwise seen from above: along the wall on face B's side, back on face A's.
-        const auto first = static_cast<std::uint32_t>(mesh.positions.size());
-        for (const glm::dvec2 corner :
-             {near - half_across, far - half_across, far + half_across, near + half_across}) {
-            mesh.positions.emplace_back(corner, 0.0);
-            mesh.normals.emplace_back(0.0, 0.0, 1.0);
-            mesh.uvs.push_back(corner);
-        }
-        mesh.indices.insert(mesh.indices.end(),
-                            {first, first + 1, first + 2, first, first + 2, first + 3});
     }
     return mesh;
 }

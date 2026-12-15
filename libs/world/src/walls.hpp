@@ -35,13 +35,13 @@ struct FaceInPlan {
 std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::WallMesh& mesh);
 
 // The thresholds of the wall's openings that reach the floor (a sill within 1e-9 m of it, as
-// geom takes it): for each, a rectangle at z = 0 from face to face across the opening's width,
-// facing up, with UVs (x, y) in metres. Without them the floors of the rooms on either side stop
-// at the wall's faces and leave a hole under the doorway. An opening whose middle lies inside one
-// of `floors` (outlines of floors at z = 0) has none: that floor runs under it already, as under
-// a free-standing wall in a room. One whose middle lies on a floor's outline (within
-// on_face_tolerance_m) has none either: that floor and the one on the other side, if any, reach
-// the wall's centre line and meet under it, as the rooms the wall tool closes do.
+// geom takes it): for each, two rectangles at z = 0 across the opening's width, from the centre
+// line to each face, facing up, with UVs (x, y) in metres. Without them the floors of rooms drawn
+// to the wall's faces stop there and leave a hole under the doorway. A half whose middle lies
+// inside one of `floors` (outlines of floors at z = 0) is left out: that floor runs under it
+// already, as a room's drawn to the wall's centre line (as the wall tool closes them) or one
+// under a free-standing wall. So a doorway between a room drawn to the centre line and one drawn
+// to the face gets the face's half only.
 geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::dvec2>> floors);
 
 // A room's outline with its sides cut where walls begin or end along them, and for each side of

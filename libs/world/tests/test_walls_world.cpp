@@ -1045,13 +1045,14 @@ TEST_CASE("AC3: an L-shaped room of six joined walls with a 1 x 2.1 m doorway co
 }
 
 TEST_CASE("AC3: the L-shaped room with its outline on its walls' centre lines, as the wall tool "
-          "closes it, is its floor and ceiling only, and its doorway has no threshold",
+          "closes it, is its floor and ceiling only, and its doorway has the outer half of a "
+          "threshold only",
           "[world][accuracy]") {
     // Every side lies on a wall's centre line, behind the face that looks into the room, so the
     // walls stand for it from end to end (compile.hpp). A room-wall quad left there would stand
-    // inside the walls and across the doorway. The floor reaches the doorway's middle, on the
-    // centre line, so the wall has no threshold (and the next room's floor, if any, would meet
-    // it there).
+    // inside the walls and across the doorway. The floor runs to the doorway's middle, on the
+    // centre line, so the wall's threshold is its outer half only, 1 x 0.05 m, where no room's
+    // floor runs (a next room's drawn to the centre line would leave it out too).
     bool clockwise = false;
     SECTION("the chain anticlockwise: faces A look in") {}
     SECTION("the chain clockwise: faces B look in") {
@@ -1065,7 +1066,8 @@ TEST_CASE("AC3: the L-shaped room with its outline on its walls' centre lines, a
     const auto expected = geom_walls(data);
     REQUIRE(expected.size() == 6);
     for (const auto text : l_wall_texts) {
-        check_wall_against_geom(world, id(text), expected.at(uuid(text)));
+        check_wall_against_geom(world, id(text), expected.at(uuid(text)),
+                                text == l_wall_texts[3] ? 0.05 : 0.0);
     }
 
     const auto room = instances_of(world, id(l_room_text), Part::room);

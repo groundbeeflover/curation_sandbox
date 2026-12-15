@@ -9,10 +9,11 @@
 // - A Wall: its own mesh (geom::wall_meshes, called once with every wall, so that walls whose
 //   ends are equal are joined), standing on z = 0, with the Openings that name it cut through.
 //   Two Part::wall instances, both with the identity transform: first face A with the reveals,
-//   ends, top and bottom, and a threshold at z = 0 under each opening that reaches the floor (so
-//   that the floor is whole through a doorway; none where a room's floor at z = 0 already runs
-//   under the opening's middle or reaches it, as under a free-standing wall or a wall whose
-//   centre line is a room's side), in the material of finish_a; then face B, in
+//   ends, top and bottom, and a threshold at z = 0 under each opening that reaches the floor, in
+//   two halves from the centre line to each face (so that the floor is whole through a doorway;
+//   a half is left out where a room's floor at z = 0 already runs under it, as under a
+//   free-standing wall or where a room's side is the wall's centre line), in the material of
+//   finish_a; then face B, in
 //   the material of finish_b. A wall geom cannot build draws nothing and gets a problem naming it
 //   by its label.
 // - An Opening: cut through its wall. One whose wall is not a Wall gets a problem.
@@ -29,7 +30,9 @@
 //   floor runs under its walls. A side is cut where walls begin and end along it, so that two
 //   walls end to end, or one shorter than the side, stand for their own stretches. The walls'
 //   instance is left out when faces stand for every side. A wall lower than the ceiling leaves
-//   the side's whole quad, in the plane of its face or inside the wall. A room whose outline
+//   the side's whole quad, in the plane of its face or inside the wall. A centre-line room's
+//   corner at a wall's free (unjoined) end leaves the next side's quad in the plane of the wall's
+//   end, over half its thickness; the wall tool joins its corners. A room whose outline
 //   crosses itself gets its walls only, with a problem. Walls stand on z = 0, so a room whose
 //   floor is elsewhere, above or below, and has a side along a wall's face or centre line gets a
 //   problem (and below z = 0 keeps its quads there); a wall standing inside such a room gets

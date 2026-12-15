@@ -91,6 +91,7 @@ struct Layout {
     double centre_x_m;   // the fourth wall's centre line
     double face_a_x_m;   // its face A, into the L
     double far_face_x_m; // the sixth wall's face A, the L's west wall
+    double next_m;       // the next room's south-west corner, (next_m, next_m)
 };
 
 // AC3's rooms. The L: 6 x 6 m less the 3 x 3 m square beyond (3, 3), anticlockwise, with six walls
@@ -109,11 +110,17 @@ struct Layout {
 // to 5.0. The next room is (3, 3) to (6, 6), its west and south sides on the fourth and third
 // walls' centre lines; both rooms' floors run under the walls and meet at x = 3 in the doorway.
 //
-// Either way the next room's east and north sides, x = 6 and y = 6, have no wall and keep their
+// Mixed: the walls and the L on the centre lines, the next room drawn to the walls' faces B,
+// (3.05, 3.05) to (6, 6), as when the wall tool closes the L and the next room is drawn by hand.
+// The doorway's threshold is then its east half only, from x = 3.0 to 3.05.
+//
+// Every way the next room's east and north sides, x = 6 and y = 6, have no wall and keep their
 // quads.
-constexpr std::array<Layout, 2> layouts{
-    Layout{"outlines on the walls' faces", false, 4.55, 3.05, 3.0, 0.0},
-    Layout{"outlines on the walls' centre lines", true, 4.5, 3.0, 2.95, 0.05}};
+constexpr std::array<Layout, 3> layouts{
+    Layout{"outlines on the walls' faces", false, 4.55, 3.05, 3.0, 0.0, 3.1},
+    Layout{"outlines on the walls' centre lines", true, 4.5, 3.0, 2.95, 0.05, 3.0},
+    Layout{"the L on the centre lines, the next room on the faces", true, 4.5, 3.0, 2.95, 0.05,
+           3.05}};
 
 doc::Document two_rooms(const Layout& layout) {
     const double out = layout.on_centre_lines ? 0.0 : 0.05;
@@ -121,7 +128,7 @@ doc::Document two_rooms(const Layout& layout) {
         glm::dvec2(-out, -out),           glm::dvec2(6.0 + out, -out),
         glm::dvec2(6.0 + out, 3.0 + out), glm::dvec2(3.0 + out, 3.0 + out),
         glm::dvec2(3.0 + out, 6.0 + out), glm::dvec2(-out, 6.0 + out)};
-    const double next = layout.on_centre_lines ? 3.0 : 3.1;
+    const double next = layout.next_m;
     doc::DocumentData data;
     data.entities.emplace(
         uuid(l_room_text),
@@ -287,6 +294,28 @@ TEST_CASE("walls doorway: on the centre lines, the floors meet under the doorway
         const world::Instance& instance = instance_hit(c.world, *hit);
         CHECK(instance.entity == id(room_text));
         CHECK(instance.part == world::Part::room);
+        CHECK_THAT(hit->position_m.z, WithinAbs(0.0, hit_tolerance_m));
+    }
+}
+
+TEST_CASE("walls doorway: the L on the centre lines and the next room on the faces have a floor "
+          "under the doorway, the L's to x = 3 and the threshold's east half beyond",
+          "[integration][world][accuracy]") {
+    // The L's floor reaches the fourth wall's centre line, x = 3; the next room's starts at its
+    // face B, x = 3.05; between them, the threshold's east half (compile.hpp), in the wall's own
+    // instance. Without it a ray down the doorway would leave the rooms.
+    const Compiled c = compiled(layouts[2]);
+    const glm::dvec3 down(0.0, 0.0, -1.0);
+    for (const auto& [x_m, entity_text, part] :
+         {std::tuple{2.99, l_room_text, world::Part::room},
+          std::tuple{3.025, l_wall_texts[3], world::Part::wall},
+          std::tuple{3.06, next_room_text, world::Part::room}}) {
+        CAPTURE(x_m);
+        const auto hit = c.scene.intersect({x_m, 4.5, 1.0}, down);
+        REQUIRE(hit.has_value());
+        const world::Instance& instance = instance_hit(c.world, *hit);
+        CHECK(instance.entity == id(entity_text));
+        CHECK(instance.part == part);
         CHECK_THAT(hit->position_m.z, WithinAbs(0.0, hit_tolerance_m));
     }
 }
