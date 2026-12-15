@@ -41,7 +41,7 @@ constexpr Unit metre{"m", 1.0, 1.0};
 constexpr Unit centimetre{"cm", 1.0, 100.0, 1}; // to a millimetre
 constexpr Unit millimetre{"mm", 1.0, 1000.0};
 constexpr Unit inch{"in", 254.0, 10000.0, 2}; // to a hundredth
-constexpr std::array units{metre, centimetre, millimetre, inch};
+constexpr std::array typed_units{metre, centimetre, millimetre, inch};
 
 const Unit& display_unit(doc::DisplayUnits units) {
     return units == doc::DisplayUnits::inches ? inch : centimetre;
@@ -74,10 +74,10 @@ std::optional<double> parse_length(std::string_view text, doc::DisplayUnits bare
 
     const Unit* unit = &display_unit(bare_units);
     if (!rest.empty()) {
-        const auto named = std::ranges::find_if(units, [rest](const Unit& candidate) {
+        const auto named = std::ranges::find_if(typed_units, [rest](const Unit& candidate) {
             return std::ranges::equal(rest, candidate.name, {}, lower);
         });
-        if (named == units.end()) {
+        if (named == typed_units.end()) {
             return std::nullopt;
         }
         unit = &*named;
