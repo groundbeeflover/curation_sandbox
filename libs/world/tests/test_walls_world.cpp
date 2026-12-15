@@ -324,6 +324,34 @@ doc::DocumentData l_shaped_room() {
     return data;
 }
 
+// The L-shaped room as the wall tool closes it (M2-02): the walls' centre lines run along the
+// outline, their ends at its corners, so that each face A, on the left of its line, is 0.05 m
+// inside the room and the floor runs under the walls to their centre lines. `clockwise` draws
+// the chain the other way round, from the last corner back, so that faces B look into the room.
+// The doorway is 1.0 m from its wall's start, as in l_shaped_room. `wall_1_end_x_m` moves the
+// first wall's end along the side y = 0 (6 by default, the corner it shares with the second).
+doc::DocumentData l_shaped_room_on_centre_lines(bool clockwise = false,
+                                                double wall_1_end_x_m = 6.0) {
+    std::vector<dvec2> corners = l_outline();
+    doc::DocumentData data;
+    data.entities.emplace(uuid(l_room_text), room_entity(l_outline(), 0.0, 3.5));
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        dvec2 start = corners[i];
+        dvec2 end = corners[(i + 1) % corners.size()];
+        if (i == 0) {
+            end.x = wall_1_end_x_m;
+        }
+        if (clockwise) {
+            std::swap(start, end);
+        }
+        data.entities.emplace(uuid(l_wall_texts[i]),
+                              wall_entity("L" + std::to_string(i + 1), start, end, 3.5, 0.1));
+    }
+    data.entities.emplace(uuid(doorway_text), opening_entity(l_wall_texts[3], 1.0, 1.0, 2.1, 0.0,
+                                                             doc::OpeningKind::door));
+    return data;
+}
+
 } // namespace
 
 // ---- Walls -----------------------------------------------------------------------------------
@@ -902,8 +930,15 @@ TEST_CASE("rooms: a room whose floor is not at z = 0 and has a side on a wall ge
           "[world]") {
     // Walls stand on z = 0 (compile.hpp), so the gallery's floor raised by 0.2 m would float above
     // the walls' bottoms.
+    double floor_m = 0.0;
+    SECTION("raised 0.2 m") {
+        floor_m = 0.2;
+    }
+    SECTION("lowered 0.2 m: the sides keep their quads, and the problem says why") {
+        floor_m = -0.2;
+    }
     auto data = skeleton_data();
-    entity(data, gallery_text).room->floor_height_m = 0.2;
+    entity(data, gallery_text).room->floor_height_m = floor_m;
     const doc::Document document = accepted(data);
     World world;
     REQUIRE_NOTHROW(world = compile(document));
@@ -1007,4 +1042,78 @@ TEST_CASE("AC3: an L-shaped room of six joined walls with a 1 x 2.1 m doorway co
     // Two instances per wall and two for the room; the doorway draws nothing of its own.
     CHECK(world.instances.size() == 14);
     CHECK(instances_of(world, id(doorway_text), Part::wall).empty());
+}
+
+TEST_CASE("AC3: the L-shaped room with its outline on its walls' centre lines, as the wall tool "
+          "closes it, is its floor and ceiling only, and its doorway has no threshold",
+          "[world][accuracy]") {
+    // Every side lies on a wall's centre line, behind the face that looks into the room, so the
+    // walls stand for it from end to end (compile.hpp). A room-wall quad left there would stand
+    // inside the walls and across the doorway. The floor reaches the doorway's middle, on the
+    // centre line, so the wall has no threshold (and the next room's floor, if any, would meet
+    // it there).
+    bool clockwise = false;
+    SECTION("the chain anticlockwise: faces A look in") {}
+    SECTION("the chain clockwise: faces B look in") {
+        clockwise = true;
+    }
+    const doc::DocumentData data = l_shaped_room_on_centre_lines(clockwise);
+    const World world = compile(accepted(data));
+    check_well_formed(world);
+    CHECK(world.problems.empty());
+
+    const auto expected = geom_walls(data);
+    REQUIRE(expected.size() == 6);
+    for (const auto text : l_wall_texts) {
+        check_wall_against_geom(world, id(text), expected.at(uuid(text)));
+    }
+
+    const auto room = instances_of(world, id(l_room_text), Part::room);
+    REQUIRE(room.size() == 2);
+    const geom::Mesh floor = in_world(world, world.instances[room[0]]);
+    const geom::Mesh ceiling = in_world(world, world.instances[room[1]]);
+    CHECK_THAT(geom::area(floor), WithinAbs(27.0, area_tolerance_m2));
+    CHECK_THAT(geom::area(ceiling), WithinAbs(27.0, area_tolerance_m2));
+    CHECK(world.instances.size() == 14);
+}
+
+TEST_CASE("rooms: a side on the centre line of a wall shorter than it keeps its quad beyond the "
+          "wall's end",
+          "[world][accuracy]") {
+    // The first wall runs along the side y = 0 from x = 0 to 4 only, its end square and unjoined:
+    // it stands for the side from 0 to 4 (its centre line's reach, not its faces'), and the 2 m
+    // beyond keep a quad 2 x 3.5 = 7 m^2, facing into the room (+y).
+    const doc::DocumentData data = l_shaped_room_on_centre_lines(false, 4.0);
+    const World world = compile(accepted(data));
+    check_well_formed(world);
+    CHECK(world.problems.empty());
+
+    const auto room = instances_of(world, id(l_room_text), Part::room);
+    REQUIRE(room.size() == 3);
+    const geom::Mesh walls = in_world(world, world.instances[room[2]]);
+    CHECK_THAT(geom::area(walls), WithinAbs(7.0, area_tolerance_m2));
+    CHECK(normals_not_along(walls, dvec3(0.0, 1.0, 0.0)) == 0);
+    for (const dvec3& p : walls.positions) {
+        CHECK_THAT(p.y, WithinAbs(0.0, 1e-12));
+        CHECK(p.x >= 4.0 - 1e-12);
+    }
+}
+
+TEST_CASE("rooms: a room on its walls' centre lines whose floor is not at z = 0 gets a problem",
+          "[world]") {
+    // Walls stand on z = 0 (compile.hpp), raised or lowered, and whichever way their faces look.
+    double floor_m = 0.0;
+    SECTION("raised 0.2 m") {
+        floor_m = 0.2;
+    }
+    SECTION("lowered 0.2 m") {
+        floor_m = -0.2;
+    }
+    auto data = l_shaped_room_on_centre_lines();
+    data.entities.at(uuid(l_room_text)).room->floor_height_m = floor_m;
+    const World world = compile(accepted(data));
+    check_well_formed(world);
+    const auto problems = problems_of(world, id(l_room_text));
+    REQUIRE(problems.size() == 1);
+    CHECK_FALSE(problems.front().reason.empty());
 }

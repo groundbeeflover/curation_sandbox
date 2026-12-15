@@ -325,7 +325,7 @@ class Compiler {
         for (const doc::Vec2& p : room.outline_m) {
             outline.push_back(to_glm(p));
         }
-        // A side, or a stretch of one, on a wall's face is the wall's to draw.
+        // A side, or a stretch of one, on a wall's face or centre line is the wall's to draw.
         const detail::RoomSides sides =
             detail::room_sides(faces_, outline, room.floor_height_m, room.ceiling_height_m);
         geom::Mesh walls;
@@ -351,7 +351,7 @@ class Compiler {
             problem(id, std::string("the room is shown with its walls but no floor or ceiling: ") +
                             error.what());
         }
-        if (sides.any_on_wall && room.floor_height_m != 0.0) {
+        if (sides.along_a_wall && room.floor_height_m != 0.0) {
             problem(id, "the room's floor is not at z = 0, where its walls stand: the walls "
                         "do not meet its floor and ceiling as they should");
         }

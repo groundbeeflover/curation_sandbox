@@ -23,6 +23,11 @@ std::array<FaceInPlan, 2> faces_in_plan(const geom::Wall& wall, const geom::Wall
             geom::wall_face_frame(wall.start_m, wall.end_m, wall.thickness_m, which);
         FaceInPlan face{glm::dvec2(frame.origin), glm::dvec2(frame.u), glm::dvec2(frame.normal)};
         face.height_m = wall.height_m;
+        face.centre_m = 0.5 * wall.thickness_m;
+        const double start_u = glm::dot(wall.start_m - face.origin_m, face.u);
+        const double end_u = glm::dot(wall.end_m - face.origin_m, face.u);
+        face.centre_from_m = std::min(start_u, end_u);
+        face.centre_to_m = std::max(start_u, end_u);
         // The face's UVs are the frame's (u, v) (walls.hpp), so u says how far along it reaches.
         if (!face_mesh.uvs.empty()) {
             const auto [least, greatest] =
@@ -51,6 +56,21 @@ bool inside(std::span<const glm::dvec2> outline_m, glm::dvec2 p_m) {
     return in;
 }
 
+// Whether the point lies on the outline, within on_face_tolerance_m of one of its sides.
+bool on_outline(std::span<const glm::dvec2> outline_m, glm::dvec2 p_m) {
+    for (std::size_t i = 0, j = outline_m.size() - 1; i < outline_m.size(); j = i++) {
+        const glm::dvec2 a = outline_m[j];
+        const glm::dvec2 ab = outline_m[i] - a;
+        const double length2 = glm::dot(ab, ab);
+        const double t =
+            length2 > 0.0 ? std::clamp(glm::dot(p_m - a, ab) / length2, 0.0, 1.0) : 0.0;
+        if (glm::distance(p_m, a + ab * t) <= on_face_tolerance_m) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::dvec2>> floors) {
@@ -65,7 +85,7 @@ geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::d
         const glm::dvec2 far = near + along * opening.width_m;
         const glm::dvec2 middle = 0.5 * (near + far);
         if (std::ranges::any_of(floors, [&](const auto& floor) {
-                return !floor.empty() && inside(floor, middle);
+                return !floor.empty() && (inside(floor, middle) || on_outline(floor, middle));
             })) {
             continue;
         }
@@ -85,44 +105,58 @@ geom::Mesh thresholds(const geom::Wall& wall, std::span<const std::vector<glm::d
 
 namespace {
 
-// The stretches of the side from a_m to b_m, as distances from a_m, that faces stand for (as
-// room_sides says), merged and in order.
-std::vector<std::pair<double, double>> stretches_on_faces(std::span<const FaceInPlan> faces,
-                                                          glm::dvec2 a_m, glm::dvec2 b_m,
-                                                          glm::dvec2 inward, double floor_z_m,
-                                                          double ceiling_z_m) {
+// The stretches of a side, as distances from its start, that faces stand for (as room_sides
+// says), merged and in order; and whether the side lies along a face or centre line at all.
+struct SideOnWalls {
+    std::vector<std::pair<double, double>> stretches;
+    bool along_a_wall = false;
+};
+
+SideOnWalls stretches_on_faces(std::span<const FaceInPlan> faces, glm::dvec2 a_m, glm::dvec2 b_m,
+                               glm::dvec2 inward, double floor_z_m, double ceiling_z_m) {
+    SideOnWalls side;
     std::vector<std::pair<double, double>> stretches;
     const double length_m = glm::distance(a_m, b_m);
-    if (!(length_m > 0.0) || !std::isfinite(length_m) || floor_z_m < -on_face_tolerance_m) {
-        return stretches;
+    if (!(length_m > 0.0) || !std::isfinite(length_m)) {
+        return side;
     }
     const glm::dvec2 along = (b_m - a_m) / length_m;
     for (const FaceInPlan& face : faces) {
-        const auto across_m = [&](glm::dvec2 p_m) {
-            return std::abs(glm::dot(p_m - face.origin_m, face.normal));
+        // How far in front of the face each end lies; the centre line is centre_m behind it.
+        const double out_a_m = glm::dot(a_m - face.origin_m, face.normal);
+        const double out_b_m = glm::dot(b_m - face.origin_m, face.normal);
+        const auto on_line = [&](double behind_m) {
+            return std::abs(out_a_m + behind_m) <= on_face_tolerance_m &&
+                   std::abs(out_b_m + behind_m) <= on_face_tolerance_m;
         };
-        if (!(glm::dot(face.normal, inward) > 0.0) ||
-            face.height_m < ceiling_z_m - on_face_tolerance_m ||
-            !(across_m(a_m) <= on_face_tolerance_m && across_m(b_m) <= on_face_tolerance_m)) {
+        const bool on_face = on_line(0.0);
+        if (!on_face && !on_line(face.centre_m)) {
             continue;
         }
-        // The side runs along the face's line, one way or the other: u = u_a + rate t.
+        // The side runs along the line, one way or the other: u = u_a + rate t. On the centre
+        // line it reaches from end to end of the wall, so that a room whose corners are joined
+        // walls' common ends is left no stub of quad at them.
         const double u_a = glm::dot(a_m - face.origin_m, face.u);
         const double rate = glm::dot(along, face.u);
-        double from_t = (face.from_m - u_a) / rate;
-        double to_t = (face.to_m - u_a) / rate;
+        double from_t = ((on_face ? face.from_m : face.centre_from_m) - u_a) / rate;
+        double to_t = ((on_face ? face.to_m : face.centre_to_m) - u_a) / rate;
         if (from_t > to_t) {
             std::swap(from_t, to_t);
         }
-        // Cut where the face ends; within the tolerance of the side's ends, at them.
+        // Cut where the wall ends; within the tolerance of the side's ends, at them.
         from_t = from_t <= on_face_tolerance_m ? 0.0 : from_t;
         to_t = to_t >= length_m - on_face_tolerance_m ? length_m : to_t;
-        if (to_t - from_t > on_face_tolerance_m) {
+        if (!(to_t - from_t > on_face_tolerance_m)) {
+            continue; // on the line, beyond the wall's reach
+        }
+        side.along_a_wall = true;
+        if (glm::dot(face.normal, inward) > 0.0 && floor_z_m >= -on_face_tolerance_m &&
+            face.height_m >= ceiling_z_m - on_face_tolerance_m) {
             stretches.emplace_back(from_t, to_t);
         }
     }
     std::ranges::sort(stretches);
-    std::vector<std::pair<double, double>> merged;
+    std::vector<std::pair<double, double>>& merged = side.stretches;
     for (const auto& stretch : stretches) {
         if (!merged.empty() && stretch.first <= merged.back().second + on_face_tolerance_m) {
             merged.back().second = std::max(merged.back().second, stretch.second);
@@ -130,7 +164,7 @@ std::vector<std::pair<double, double>> stretches_on_faces(std::span<const FaceIn
             merged.push_back(stretch);
         }
     }
-    return merged;
+    return side;
 }
 
 } // namespace
@@ -151,11 +185,14 @@ RoomSides room_sides(std::span<const FaceInPlan> faces, std::span<const glm::dve
     std::vector<glm::dvec2> cut_outline;
     std::vector<bool> cut_on_wall;
     std::vector<bool> whole_on_wall(n);
+    bool along_a_wall = false;
     for (std::size_t i = 0; i < n; ++i) {
         const glm::dvec2 a = outline_m[i];
         const glm::dvec2 b = outline_m[(i + 1) % n];
         const glm::dvec2 inward = left * glm::dvec2(a.y - b.y, b.x - a.x);
-        const auto stretches = stretches_on_faces(faces, a, b, inward, floor_z_m, ceiling_z_m);
+        const auto [stretches, along] =
+            stretches_on_faces(faces, a, b, inward, floor_z_m, ceiling_z_m);
+        along_a_wall = along_a_wall || along;
         const double length_m = glm::distance(a, b);
         // Cut at each end of a stretch that is not at an end of the side.
         std::vector<double> cuts{0.0};
@@ -180,6 +217,7 @@ RoomSides room_sides(std::span<const FaceInPlan> faces, std::span<const glm::dve
 
     const bool cut = cut_outline.size() <= geom::max_outline_points;
     RoomSides sides;
+    sides.along_a_wall = along_a_wall;
     sides.outline_m =
         cut ? std::move(cut_outline) : std::vector<glm::dvec2>(outline_m.begin(), outline_m.end());
     const std::vector<bool>& on_wall = cut ? cut_on_wall : whole_on_wall;
