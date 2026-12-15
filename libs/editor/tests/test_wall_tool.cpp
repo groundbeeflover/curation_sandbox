@@ -530,6 +530,25 @@ TEST_CASE("criterion 1, click to end: Enter ends the wall at the last snapped po
                       {2.5, 3.0}, snapped_m);
 }
 
+TEST_CASE("Enter after a typed wall, before the pointer moves, ends no wall at the pointer aimed "
+          "from the earlier start; after a move it does",
+          "[editor][wall_tool]") {
+    Session s;
+    check_nothing_finished(s.send(press_at(0.0, 0.0)));
+    check_nothing_finished(s.send(move_to(6.0, 0.0)));
+    check_drew_one_wall(s.send(typed("425", centimetres)));
+    // The pointer, still at (6, 0), was aimed from (0, 0) to give wall A its direction, not to end
+    // a wall from (4.25, 0) there.
+    check_refused(s.send(key(Key::enter)));
+    CHECK(wall_ids(s.document()).size() == 1);
+
+    check_nothing_finished(s.send(move_to(4.25, 2.0)));
+    check_drew_one_wall(s.send(key(Key::enter)));
+    const doc::Wall& b = newest_wall(s.document());
+    CHECK(b.start_m == doc::Vec2{4.25, 0.0});
+    check_near(b.end_m, {4.25, 2.0}, snapped_m);
+}
+
 TEST_CASE("criterion 1 as amended, typed length: '425' in a centimetre project, or '4.25 m', "
           "after the first click makes a 4.25 m wall along the current direction",
           "[editor][wall_tool]") {
@@ -992,6 +1011,32 @@ TEST_CASE("criterion 3, closing a loop: walls that cross make no room; the wall 
     CHECK(wall_of(s.document(), walls[3]).end_m == wall_of(s.document(), walls[0]).start_m);
 }
 
+TEST_CASE("criterion 3, closing a loop around a room that has no walls yet adds the walls and no "
+          "second room",
+          "[editor][wall_tool]") {
+    // A room drawn without walls, as a project may hold one (M2-31 gives it walls of its own);
+    // its outline runs clockwise from (6, 0), the walls are drawn anticlockwise from (0, 0).
+    Session s;
+    doc::Transaction add(s.document(), "Add room");
+    doc::Entity entity;
+    entity.name = "Gallery";
+    doc::Room& room = entity.room.emplace();
+    room.outline_m = {{6.0, 0.0}, {0.0, 0.0}, {0.0, 4.0}, {6.0, 4.0}};
+    room.floor_height_m = 0.0;
+    room.ceiling_height_m = 3.5;
+    add.add_entity(s.ids.next(), std::move(entity));
+    s.history.commit(std::move(add));
+
+    const Step closed =
+        draw_loop(s, {{0.0, 0.0}, {6.0, 0.0}, {6.0, 4.0}, {0.0, 4.0}}, {0.03, 0.03});
+    CHECK(closed.handled);
+    REQUIRE(closed.transaction.has_value());
+    CHECK(*closed.transaction == "Draw wall");
+    CHECK(closed.changes.entities.size() == 1);
+    CHECK(room_ids(s.document()).size() == 1);
+    CHECK(wall_ids(s.document()).size() == 4);
+}
+
 TEST_CASE("criterion 3, closing a loop: back to the first start after one wall is no loop; geom "
           "refuses the wall that runs back along the first, and its sentence is the warning",
           "[editor][wall_tool]") {
@@ -1242,6 +1287,46 @@ TEST_CASE("refusals: a wall whose joint would leave an existing wall unbuildable
     CHECK_FALSE(refused.transaction.has_value());
     CHECK(refused.warning == "Wall A could not be built with this wall: " + built.front().problem);
     CHECK(wall_ids(s.document()).size() == 1);
+}
+
+TEST_CASE("refusals: a short wall joined at both ends is judged with both its joints, not only "
+          "the one the new wall makes",
+          "[editor][wall_tool]") {
+    Session s;
+    // Wall B is 5 cm long. Wall A meets its start at 20 degrees; a new wall leaving its end at 80
+    // degrees cuts its faces from the other end. Either joint alone leaves B a face; both do not.
+    const double a_rad = -20.0 * std::numbers::pi / 180.0;
+    const double n_rad = 80.0 * std::numbers::pi / 180.0;
+    add_wall(s, {-2.0 * std::cos(a_rad), -2.0 * std::sin(a_rad)}, {0.0, 0.0}, "A");
+    const doc::Wall a = newest_wall(s.document());
+    add_wall(s, {0.0, 0.0}, {0.05, 0.0}, "B");
+    const doc::Wall b = newest_wall(s.document());
+    const doc::Vec2 far{0.05 + 2.0 * std::cos(n_rad), 2.0 * std::sin(n_rad)};
+    const doc::Wall added = drawn_wall(b.end_m, far);
+    const auto problems = [](std::vector<doc::Wall> walls) {
+        std::vector<geom::Wall> geom_walls;
+        for (const doc::Wall& wall : walls) {
+            geom_walls.push_back(to_geom(wall));
+        }
+        std::vector<std::string> sentences;
+        for (const geom::BuiltWall& built : geom::wall_meshes(geom_walls)) {
+            sentences.push_back(built.problem);
+        }
+        return sentences;
+    };
+    REQUIRE(problems({a, b}) == std::vector<std::string>{"", ""});
+    REQUIRE(problems({b, added}) == std::vector<std::string>{"", ""});
+    const std::vector<std::string> all = problems({a, b, added});
+    REQUIRE(all[0].empty());
+    REQUIRE_FALSE(all[1].empty());
+    REQUIRE(all[2].empty());
+
+    check_nothing_finished(s.send(press_at(0.05, 0.0)));
+    const Step refused = s.send(press_at(far.x, far.y, snap_off));
+    CHECK(refused.handled);
+    CHECK_FALSE(refused.transaction.has_value());
+    CHECK(refused.warning == "Wall B could not be built with this wall: " + all[1]);
+    CHECK(wall_ids(s.document()).size() == 2);
 }
 
 // ---- Escape, Backspace and cancel ------------------------------------------------------------

@@ -74,7 +74,9 @@ struct WallToolSettings {
 //   - A primary press (or Enter, at the last snapped pointer position) with no wall being drawn
 //     starts a chain: the snapped point is the first wall's start. It is handled and finishes
 //     nothing.
-//   - While a wall is being drawn, a primary press, or Enter, ends it at the snapped point; a
+//   - While a wall is being drawn, a primary press ends it at the snapped point, and so does
+//     Enter once the pointer has moved since the wall being drawn started (before that, Enter is
+//     refused with a warning: the last pointer position was aimed from an earlier start); a
 //     TypedEvent with TypedField::length and a value > 0 ends it that far from the start along
 //     the current direction: from the start to the last snapped pointer position when the pointer
 //     has moved since the wall being drawn started (and is not at the start), or else the
@@ -89,7 +91,9 @@ struct WallToolSettings {
 //     entity named "Room" with a doc::Room whose outline is the starts of the chain's walls, in
 //     order, turned anticlockwise if they run clockwise; its floor is at 0 and its ceiling at the
 //     settings' height. The chain ends. If the walls cross, so that the outline is not simple, the
-//     wall is added without a room and the warning says so.
+//     wall is added without a room and the warning says so. If the document already has a room
+//     on the floor at 0 through the same corners (walls drawn around a room that had none), the
+//     wall is added without a second room, as "Draw wall".
 //   - Refusals, handled with a warning and no transaction, the wall still being drawn: an end
 //     equal to the start; a typed length that is not > 0; and a wall that geom::wall_meshes, given
 //     the document's walls and the new one, refuses, such as one meeting another at under about

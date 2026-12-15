@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -98,18 +99,31 @@ geom::Wall to_geom(const doc::Wall& wall) {
             .openings = {}};
 }
 
+bool shares_an_end(const doc::Wall& a, const doc::Wall& b) {
+    return a.start_m == b.start_m || a.start_m == b.end_m || a.end_m == b.start_m ||
+           a.end_m == b.end_m;
+}
+
 // Why geom cannot build `wall` among the document's walls, or a wall it would join; empty when it
-// can. Only the walls sharing an end with it change, so only they are given, and a problem one of
-// them has already is not the new wall's doing. Openings do not shape joints.
+// can. Only the walls sharing an end with it change, so only they and the walls they join, which
+// shape their other ends, are given; a problem one of them has already is not the new wall's
+// doing. Openings do not shape joints.
 std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
-    std::vector<geom::Wall> walls;
-    std::vector<std::string> labels;
+    std::vector<const doc::Wall*> joined; // sharing an end with `wall`
     for (const auto& [id, entity] : document.entities()) {
-        if (const auto& other = entity.wall;
-            other && (other->start_m == wall.start_m || other->start_m == wall.end_m ||
-                      other->end_m == wall.start_m || other->end_m == wall.end_m)) {
-            walls.push_back(to_geom(*other));
-            labels.push_back(other->label.empty() ? "A wall it joins" : "Wall " + other->label);
+        if (entity.wall && shares_an_end(*entity.wall, wall)) {
+            joined.push_back(&*entity.wall);
+        }
+    }
+    std::vector<geom::Wall> walls;
+    std::ranges::transform(joined, std::back_inserter(walls),
+                           [](const doc::Wall* other) { return to_geom(*other); });
+    for (const auto& [id, entity] : document.entities()) {
+        if (entity.wall && std::ranges::find(joined, &*entity.wall) == joined.end() &&
+            std::ranges::any_of(joined, [&](const doc::Wall* other) {
+                return shares_an_end(*entity.wall, *other);
+            })) {
+            walls.push_back(to_geom(*entity.wall));
         }
     }
     const std::vector<geom::BuiltWall> before = geom::wall_meshes(walls);
@@ -118,9 +132,11 @@ std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
     if (!after.back().problem.empty()) {
         return after.back().problem;
     }
-    for (std::size_t i = 0; i < before.size(); ++i) {
+    for (std::size_t i = 0; i < joined.size(); ++i) {
         if (before[i].problem.empty() && !after[i].problem.empty()) {
-            return labels[i] + " could not be built with this wall: " + after[i].problem;
+            const std::string name =
+                joined[i]->label.empty() ? "A wall it joins" : "Wall " + joined[i]->label;
+            return name + " could not be built with this wall: " + after[i].problem;
         }
     }
     return {};
@@ -156,6 +172,36 @@ std::variant<doc::Room, std::string> enclosed_room(std::vector<doc::Vec2> corner
     room.floor_height_m = 0.0;
     room.ceiling_height_m = height_m;
     return room;
+}
+
+// Whether two outlines run through the same points, exactly, in the same cyclic order, either way
+// round.
+bool same_outline(const std::vector<doc::Vec2>& a, const std::vector<doc::Vec2>& b) {
+    const std::size_t n = a.size();
+    if (b.size() != n) {
+        return false;
+    }
+    for (std::size_t shift = 0; shift < n; ++shift) {
+        bool forward = true;
+        bool backward = true;
+        for (std::size_t i = 0; i < n && (forward || backward); ++i) {
+            forward = forward && a[i] == b[(shift + i) % n];
+            backward = backward && a[i] == b[(shift + n - i) % n];
+        }
+        if (forward || backward) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether the document has a room on the floor at 0 with this outline: walls drawn around a room
+// that had none.
+bool has_room(const doc::Document& document, const std::vector<doc::Vec2>& outline) {
+    return std::ranges::any_of(document.entities(), [&](const auto& item) {
+        const std::optional<doc::Room>& room = item.second.room;
+        return room && room->floor_height_m == 0.0 && same_outline(room->outline_m, outline);
+    });
 }
 
 } // namespace
@@ -224,6 +270,9 @@ ToolResponse WallTool::on_key(Key key, const doc::Document& document) {
         if (!pointer_) {
             return {};
         }
+        if (!starts_.empty() && !aimed_) {
+            return handled("Point to where the wall should end, or type its length.");
+        }
         return click(snap(pointer_->point_m, pointer_->snap_off, document).value(), document);
     }
     if (starts_.empty()) {
@@ -290,26 +339,32 @@ ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document
 
     const bool closes = end == starts_.front() && walls_.size() >= 2;
     ToolResponse response = handled();
+    std::optional<doc::Room> room;
+    if (closes) {
+        auto enclosed = enclosed_room(starts_, settings_.height_m);
+        if (auto* problem = std::get_if<std::string>(&enclosed)) {
+            response.warning = std::move(*problem);
+        } else if (!has_room(document, std::get<doc::Room>(enclosed).outline_m)) {
+            room = std::move(std::get<doc::Room>(enclosed));
+        }
+    }
     doc::Transaction& transaction =
-        response.transaction.emplace(document, closes ? "Draw wall and room" : "Draw wall");
+        response.transaction.emplace(document, room ? "Draw wall and room" : "Draw wall");
     const doc::Uuid id = next_id_ ? *next_id_ : ids_->next();
     next_id_.reset();
     transaction.add_entity(id, std::move(entity));
-    if (!closes) {
+    if (room) {
+        doc::Entity room_entity;
+        room_entity.name = "Room";
+        room_entity.room = std::move(room);
+        transaction.add_entity(ids_->next(), std::move(room_entity));
+    }
+    if (closes) {
+        end_chain();
+    } else {
         walls_.push_back(id);
         starts_.push_back(end);
         aimed_ = false; // until the pointer moves, the next wall goes along the reference
-    } else {
-        auto room = enclosed_room(starts_, settings_.height_m);
-        if (auto* problem = std::get_if<std::string>(&room)) {
-            response.warning = std::move(*problem);
-        } else {
-            doc::Entity room_entity;
-            room_entity.name = "Room";
-            room_entity.room = std::move(std::get<doc::Room>(room));
-            transaction.add_entity(ids_->next(), std::move(room_entity));
-        }
-        end_chain();
     }
     update_view(document);
     return response;
