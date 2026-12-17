@@ -238,19 +238,24 @@ QString add_spot_text() {
     return QStringLiteral("Add spot");
 }
 
-// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text).
+// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text). Found
+// first and then required, rather than a FAIL after the loop: MSVC knows FAIL throws and rejects a
+// return after it as unreachable (C4702), and GCC wants one.
 QAction* menu_action(MainWindow& window, const QString& menu_title, const QString& item) {
     INFO("the menu bar:\n" << cs::ui::test::to_string(cs::ui::test::menu_bar_layout(window)));
     QMenu* menu = cs::ui::test::find_menu(window, menu_title);
     REQUIRE(menu != nullptr);
+    QAction* found = nullptr;
     for (QAction* action : menu->actions()) {
         if (!action->isSeparator() && cs::ui::test::plain_text(action->text()) == item) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
+    INFO("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
                       << "\"");
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // ---- The document ----------------------------------------------------------------------------

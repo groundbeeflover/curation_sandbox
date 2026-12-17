@@ -456,10 +456,10 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
         const Busy busy;
         matches = has_sha256(image, sample.image_sha256);
     }
-    if (const QString* error = std::get_if<QString>(&matches)) {
+    if (const QString* read_error = std::get_if<QString>(&matches)) {
         // Downloading it again would not help: it is there but cannot be read.
         warn(window, cannot_add,
-             MainWindow::tr("The image of “%1” cannot be read: %2").arg(title, *error));
+             MainWindow::tr("The image of “%1” cannot be read: %2").arg(title, *read_error));
         return;
     }
     if (!std::get<bool>(matches)) {

@@ -24,7 +24,6 @@
 #include <limits>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -58,18 +57,22 @@ std::string every_component_text() {
         std::filesystem::path(CS_SOURCE_DIR "/libs/doc/tests/data/every_component/project.json"));
 }
 
-// The index in "entities" of the wall labelled `label`.
+// The index in "entities" of the wall labelled `label`. Found first and then required, rather
+// than a FAIL after the loop: MSVC knows FAIL throws and rejects a return after it as unreachable
+// (C4702), and GCC wants one.
 std::size_t wall_index(const Json& project, std::string_view label) {
     const Json& entities = project.at("entities");
-    for (std::size_t i = 0; i < entities.size(); ++i) {
-        const Json& entity = entities[i];
+    std::size_t index = 0;
+    for (; index < entities.size(); ++index) {
+        const Json& entity = entities[index];
         // As a std::string: MSVC finds json == std::string_view ambiguous.
         if (entity.contains("wall") && entity["wall"].at("label").get<std::string>() == label) {
-            return i;
+            break;
         }
     }
-    FAIL("no wall labelled " << label);
-    return 0;
+    INFO("no wall labelled " << label);
+    REQUIRE(index < entities.size());
+    return index;
 }
 
 // The skeleton's project.json with wall `label`'s centreLine_m set to `value`, where the canonical
@@ -96,14 +99,18 @@ Edited with_centre_line(std::string_view label, const Json& value) {
     return {project.dump(2) + "\n", "entities[" + std::to_string(i) + "].wall.centreLine_m"};
 }
 
+// Found first and then required, as wall_index.
 const Wall& wall_labelled(const Document& document, std::string_view label) {
+    const Wall* found = nullptr;
     for (const auto& [id, entity] : document.entities()) {
         if (entity.wall && entity.wall->label == label) {
-            return *entity.wall;
+            found = &*entity.wall;
+            break;
         }
     }
-    FAIL("no wall labelled " << label);
-    throw std::logic_error("unreachable");
+    INFO("no wall labelled " << label);
+    REQUIRE(found != nullptr);
+    return *found;
 }
 
 void check_refused(const std::string& text, const std::string& json_path) {
