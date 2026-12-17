@@ -69,13 +69,14 @@ doc::Luminaire& spot_of(doc::DocumentData& data) {
 
 // ---- Rooms -----------------------------------------------------------------------------------
 
-TEST_CASE("compile rooms: a rectangular room anywhere, at any floor height, is a closed box "
-          "facing in",
+TEST_CASE("compile rooms: a rectangular room anywhere, at any floor height, is its floor, ceiling "
+          "and walls, closed and facing in",
           "[world][accuracy]") {
     // A room 6 m along x and 4 m along y from (2, 1), its floor at 0.5 m and its ceiling at 3.0 m:
-    // 2.5 m high. Listed anticlockwise, clockwise, or from another corner, its outline is the same
-    // axis-aligned rectangle, so it is geom::room_mesh's box (compile.hpp), facing into the room
-    // whichever way the outline runs.
+    // 2.5 m high. Listed anticlockwise, clockwise, or from another corner, it is three instances
+    // with the identity transform, in this order: geom::room_floor, room_ceiling and room_walls
+    // (compile.hpp), facing into the room whichever way the outline runs. No Wall stands along
+    // it, so every side keeps its quad, and its floor may be above z = 0.
     std::vector<doc::Vec2> outline;
     SECTION("anticlockwise") {
         outline = {{2.0, 1.0}, {8.0, 1.0}, {8.0, 5.0}, {2.0, 5.0}};
@@ -90,23 +91,45 @@ TEST_CASE("compile rooms: a rectangular room anywhere, at any floor height, is a
     const World world = compile(room_only(outline, 0.5, 3.0));
     check_well_formed(world);
     CHECK(world.problems.empty());
-    REQUIRE(world.instances.size() == 1);
-    const Instance& room = the_instance(world, id(gallery_text), Part::room);
-    const geom::Mesh actual = in_world(world, room);
+    REQUIRE(world.instances.size() == 3);
+    const auto parts = instances_of(world, id(gallery_text), Part::room);
+    REQUIRE(parts.size() == 3);
+    for (const auto i : parts) {
+        CHECK(world.instances[i].transform == glm::dmat4(1.0));
+        const auto* lambert = std::get_if<LambertMaterial>(&material_of(world, world.instances[i]));
+        REQUIRE(lambert != nullptr);
+        CHECK_THAT(lambert->albedo, VecWithin(dvec3(0.8), 0.0));
+    }
+    const geom::Mesh floor = in_world(world, world.instances[parts[0]]);
+    const geom::Mesh ceiling = in_world(world, world.instances[parts[1]]);
+    const geom::Mesh walls = in_world(world, world.instances[parts[2]]);
 
+    // Floor and ceiling 6 x 4 = 24 each, facing up at 0.5 m and down at 3.0 m; walls 2 x 6 x 2.5
+    // = 30 and 2 x 4 x 2.5 = 20: 50 m^2.
+    CHECK_THAT(geom::area(floor), WithinRel(24.0, 1e-9));
+    CHECK_THAT(geom::area(ceiling), WithinRel(24.0, 1e-9));
+    CHECK_THAT(geom::area(walls), WithinRel(50.0, 1e-9));
+    CHECK_THAT(bounds(floor).min, VecWithin(dvec3(2.0, 1.0, 0.5), tolerance_m));
+    CHECK_THAT(bounds(floor).max, VecWithin(dvec3(8.0, 5.0, 0.5), tolerance_m));
+    CHECK_THAT(bounds(ceiling).min, VecWithin(dvec3(2.0, 1.0, 3.0), tolerance_m));
+    CHECK_THAT(bounds(ceiling).max, VecWithin(dvec3(8.0, 5.0, 3.0), tolerance_m));
+    for (const auto& n : floor.normals) {
+        CHECK_THAT(n, VecWithin(dvec3(0.0, 0.0, 1.0), unit_tolerance));
+    }
+    for (const auto& n : ceiling.normals) {
+        CHECK_THAT(n, VecWithin(dvec3(0.0, 0.0, -1.0), unit_tolerance));
+    }
+
+    // Together, 98 m^2 and closed; facing in, the volume is negative: -6 x 4 x 2.5 = -60 m^3.
+    geom::Mesh actual = floor;
+    geom::append(actual, ceiling);
+    geom::append(actual, walls);
     const Box box = bounds(actual);
     CHECK_THAT(box.min, VecWithin(dvec3(2.0, 1.0, 0.5), tolerance_m));
     CHECK_THAT(box.max, VecWithin(dvec3(8.0, 5.0, 3.0), tolerance_m));
-
-    // Floor and ceiling 2 x 6 x 4 = 48, walls 2 x 6 x 2.5 = 30 and 2 x 4 x 2.5 = 20: 98 m^2.
-    // Facing in, the closed mesh's volume is negative: -6 x 4 x 2.5 = -60 m^3.
     CHECK(geom::is_closed(actual));
     CHECK_THAT(geom::area(actual), WithinRel(98.0, 1e-9));
     CHECK_THAT(geom::volume(actual), WithinRel(-60.0, 1e-9));
-
-    const auto* lambert = std::get_if<LambertMaterial>(&material_of(world, room));
-    REQUIRE(lambert != nullptr);
-    CHECK_THAT(lambert->albedo, VecWithin(dvec3(0.8), 0.0));
 
     // A document with no luminaires and no viewpoints has no lights and no cameras from them.
     CHECK(world.lights.empty());
@@ -131,7 +154,9 @@ TEST_CASE("compile exhibits: an unframed work has no frame instance and the whol
     check_well_formed(world);
     CHECK(world.problems.empty());
 
-    CHECK(world.instances.size() == 2);
+    // The gallery's floor and ceiling, two instances for each of the four walls, and the
+    // painting.
+    CHECK(world.instances.size() == 11);
     CHECK(instances_of(world, id(chart_text), Part::frame).empty());
     CHECK(instances_of(world, id(chart_text), Part::painting).size() == 1);
 

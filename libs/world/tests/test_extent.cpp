@@ -185,11 +185,13 @@ TEST_CASE("extent: one point at 1001 m leaves its entity out with one problem, a
         const World world = compile(accepted(data));
         check_well_formed(world);
         check_one_beyond_problem(world, gallery_text);
-        // The room's instance is gone; the chart's two are as they were, after it.
+        // The room's floor and ceiling are gone; the walls' eight instances and the chart's two
+        // are as they were, after them.
         CHECK(instances_of(world, id(gallery_text), Part::room).empty());
-        REQUIRE(world.instances.size() == 2);
-        for (std::size_t i = 0; i < 2; ++i) {
-            const Instance& was = skeleton_world.instances[i + 1];
+        REQUIRE(skeleton_world.instances.size() == 12);
+        REQUIRE(world.instances.size() == 10);
+        for (std::size_t i = 0; i < 10; ++i) {
+            const Instance& was = skeleton_world.instances[i + 2];
             const Instance& is = world.instances[i];
             CHECK(is.entity == was.entity);
             CHECK(is.part == was.part);

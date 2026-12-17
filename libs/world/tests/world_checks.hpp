@@ -135,7 +135,9 @@ inline std::filesystem::path skeleton_folder() {
 inline constexpr std::string_view chart_work_text = "01a1cd0d-dc00-7000-8000-000000000001";
 inline constexpr std::string_view gallery_text = "01a1cd0d-dc00-7000-8000-000000000002";
 inline constexpr std::string_view wall_a_text = "01a1cd0d-dc00-7000-8000-000000000003";
+inline constexpr std::string_view wall_b_text = "01a1cd0d-dc00-7000-8000-000000000004";
 inline constexpr std::string_view wall_c_text = "01a1cd0d-dc00-7000-8000-000000000005";
+inline constexpr std::string_view wall_d_text = "01a1cd0d-dc00-7000-8000-000000000006";
 inline constexpr std::string_view chart_text = "01a1cd0d-dc00-7000-8000-000000000007";
 inline constexpr std::string_view track_text = "01a1cd0d-dc00-7000-8000-000000000008";
 inline constexpr std::string_view spot_text = "01a1cd0d-dc00-7000-8000-000000000009";
