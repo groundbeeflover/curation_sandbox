@@ -735,6 +735,40 @@ TEST_CASE("rooms: floor, ceiling and walls of one outline together are closed, w
     }
 }
 
+TEST_CASE("room_walls: leaves out the sides it is told to, in the outline's own order",
+          "[geom][room][accuracy]") {
+    // The L-shaped room's sides are 6, 3, 3, 3, 3 and 6 m long, 3 m high: 72 m^2 in all.
+    SECTION("its first side, 6 m, and its fourth, 3 m: 72 - 27 = 45 m^2") {
+        const std::array<bool, 6> leave_out{true, false, false, true, false, false};
+        const Mesh walls = room_walls(l_outline, 0.0, 3.0, leave_out);
+        CHECK_THAT(area(walls), WithinAbs(45.0, 1e-9));
+        // No quad lies along a side left out: none has both its x at 3 between y = 3 and 6, or
+        // its y at 0.
+        for (const dvec3& p : walls.positions) {
+            CHECK_FALSE((p.y == 0.0 && p.x > 0.0 && p.x < 6.0));
+        }
+    }
+    SECTION("run clockwise, side i is still from point i to the next: (0, 6) to (3, 6), 3 m") {
+        std::vector<dvec2> clockwise(l_outline.rbegin(), l_outline.rend());
+        const std::array<bool, 6> leave_out{true, false, false, false, false, false};
+        CHECK_THAT(area(room_walls(clockwise, 0.0, 3.0, leave_out)), WithinAbs(63.0, 1e-9));
+    }
+    SECTION("every side: no wall at all") {
+        const std::array<bool, 6> leave_out{true, true, true, true, true, true};
+        const Mesh walls = room_walls(l_outline, 0.0, 3.0, leave_out);
+        CHECK(walls.positions.empty());
+        CHECK(walls.indices.empty());
+    }
+    SECTION("no side, or an empty list: the whole room") {
+        const std::array<bool, 6> none{};
+        CHECK(room_walls(l_outline, 0.0, 3.0, none) == room_walls(l_outline, 0.0, 3.0));
+    }
+    SECTION("a list of another length is refused") {
+        const std::array<bool, 5> too_short{};
+        CHECK_THROWS_AS(room_walls(l_outline, 0.0, 3.0, too_short), std::invalid_argument);
+    }
+}
+
 TEST_CASE("room_walls: rejects outlines and heights it cannot build", "[geom][room]") {
     const std::vector<NamedOutline> bad{
         {"no points", {}},

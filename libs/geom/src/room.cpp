@@ -309,7 +309,8 @@ Mesh room_ceiling(std::span<const glm::dvec2> outline_m, double z_m) {
     return outline_face(outline_m, z_m, triangulate_outline(outline_m), false);
 }
 
-Mesh room_walls(std::span<const glm::dvec2> outline_m, double floor_z_m, double ceiling_z_m) {
+Mesh room_walls(std::span<const glm::dvec2> outline_m, double floor_z_m, double ceiling_z_m,
+                std::span<const bool> leave_out) {
     constexpr const char* function = "room_walls";
     detail::require_finite(floor_z_m, function, "the floor's height");
     detail::require_finite(ceiling_z_m, function, "the ceiling's height");
@@ -319,8 +320,15 @@ Mesh room_walls(std::span<const glm::dvec2> outline_m, double floor_z_m, double 
     const bool anticlockwise = check_outline(outline_m, function) > 0.0;
 
     const std::size_t n = outline_m.size();
+    if (!leave_out.empty() && leave_out.size() != n) {
+        throw std::invalid_argument(
+            "geom::room_walls: leave_out must have one flag for each side of the outline");
+    }
     Mesh mesh;
     for (std::size_t i = 0; i < n; ++i) {
+        if (!leave_out.empty() && leave_out[i]) {
+            continue;
+        }
         // Run anticlockwise, so that the room is on each side's left, where face A is.
         glm::dvec2 start = outline_m[i];
         glm::dvec2 end = outline_m[(i + 1) % n];
