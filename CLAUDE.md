@@ -42,6 +42,9 @@ python3 scripts/github-bootstrap.py --check             # validate docs/roadmap/
   section 7. Never add a dependency edge to make something compile; say so in the issue.
   A module may re-export (`EXPORTS`) a declared dependency whose types appear in its public
   headers, so its users see it too; every other dependency stays private.
+- Third-party libraries follow the same rule: `EXTERNAL` only for one whose types appear in the
+  module's public headers (glm, Qt), `PRIVATE_EXTERNAL` for every other. A module that includes
+  a third-party header declares that library itself, even when a module it uses links it.
 - Only `gpu` (and the viewport adapter in `ui`) includes Vulkan. Only `ui` and `apps/curation`
   include Qt. Only `doc` knows the file format.
 - The document changes **only** through `doc::Transaction`. No command writes undo code.

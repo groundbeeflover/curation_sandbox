@@ -63,7 +63,7 @@ jobs:
 
   # GCC with the release preset and Clang with the debug preset (ASan and UBSan) on Linux, MSVC
   # with the release preset on Windows; warnings are errors everywhere. The libraries come from
-  # the runner's vcpkg in manifest mode (vcpkg.json).
+  # vcpkg in manifest mode (vcpkg.json): on Linux the runner's, on Windows Visual Studio's.
   build-and-test:
     strategy:
       fail-fast: false
@@ -77,24 +77,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The runner's vcpkg clone is moved to the manifest's builtin-baseline: vcpkg reads each
-      # port's list of versions from the checked-out files, so the runner image's older checkout
-      # cannot find newer ports even when the baseline commit has been fetched.
+      # On Linux the runner's vcpkg clone is moved to the manifest's builtin-baseline: vcpkg reads
+      # each port's list of versions from the checked-out files, so the runner image's older
+      # checkout cannot find newer ports even when the baseline commit has been fetched.
+      # On Windows the MSVC environment step below sets VCPKG_ROOT to Visual Studio's own vcpkg,
+      # which the presets' toolchain then uses. It reads the ports at the builtin-baseline from
+      # vcpkg's git registry, so it needs no checkout, and its packages' ABI hashes are the ones
+      # the cache below holds: configuring with the runner's clone instead would change them all.
       - name: vcpkg
         id: vcpkg
         shell: bash
         run: |
-          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-          baseline=$(sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/p' vcpkg.json)
-          test -n "$baseline" || { echo "no builtin-baseline in vcpkg.json"; exit 1; }
-          git -C "$VCPKG_INSTALLATION_ROOT" fetch --quiet origin "$baseline"
-          # --force: the Ubuntu image's clone has local changes to port files, and is thrown away
-          # with the runner anyway.
-          git -C "$VCPKG_INSTALLATION_ROOT" checkout --quiet --force --detach "$baseline"
-          # The vcpkg tool that goes with those scripts.
-          if [ "$RUNNER_OS" = Windows ]; then
-            cmd //c "$VCPKG_INSTALLATION_ROOT\\bootstrap-vcpkg.bat" -disableMetrics
-          else
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+            baseline=$(sed -n 's/.*"builtin-baseline": *"\([0-9a-f]*\)".*/\1/p' vcpkg.json)
+            test -n "$baseline" || { echo "no builtin-baseline in vcpkg.json"; exit 1; }
+            git -C "$VCPKG_INSTALLATION_ROOT" fetch --quiet origin "$baseline"
+            # --force: the Ubuntu image's clone has local changes to port files, and is thrown
+            # away with the runner anyway.
+            git -C "$VCPKG_INSTALLATION_ROOT" checkout --quiet --force --detach "$baseline"
+            # The vcpkg tool that goes with those scripts.
             "$VCPKG_INSTALLATION_ROOT/bootstrap-vcpkg.sh" -disableMetrics
           fi
           # vcpkg's binary cache: a zip per built package, named by its ABI hash, read and

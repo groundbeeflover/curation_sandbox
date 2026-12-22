@@ -14,7 +14,12 @@
 #   - a module that re-exports a dependency (EXPORTS), compiled or header-only, lets its users
 #     include that dependency's headers (delta and epsilon re-export beta; zeta and eta use
 #     beta through them), but not the dependency's own private dependencies;
-#   - exporting a module that is not in DEPS stops configuring with a message naming it.
+#   - exporting a module that is not in DEPS stops configuring with a message naming it;
+#   - a module's private external library (PRIVATE_EXTERNAL), compiled or header-only, is seen
+#     by the module and its tests (iota) but not by a module that declares it (kappa declares
+#     iota and lambda);
+#   - a compiled module lists its public headers among its sources (checked by the fixture's
+#     own CMakeLists.txt as it configures).
 #
 # cmake -D CS_REPO_DIR=... -D WORK_DIR=... -D GENERATOR=... -D CXX_COMPILER=... -D BUILD_TYPE=...
 #       -D Catch2_DIR=... -D CTEST_COMMAND=... -P module_glob.cmake
@@ -128,5 +133,16 @@ run("configuring theta, which exports beta without declaring it" fails
 expect_output("the message names theta and beta" "cs_add_module\\(theta\\)[^\n]*beta")
 file(REMOVE_RECURSE "${src}/libs/theta")
 run("configuring again once theta is gone" succeeds ${CMAKE_COMMAND} -S "${src}" -B "${bin}")
+
+# ---- Private external libraries ----------------------------------------------
+# iota's source and tests include fixture::secret, which iota and lambda declare
+# PRIVATE_EXTERNAL; the fixture's build above already proved they compile. kappa declares both
+# modules, and does not see the library.
+expect_label_count(iota 1)
+file(WRITE "${src}/libs/kappa/src/sneaky.cpp" "#include <secret.hpp>\n")
+run("building kappa including secret.hpp, private to iota and lambda, which kappa declares"
+    fails ${build})
+expect_output("the build fails on that include" "secret\\.hpp")
+file(REMOVE "${src}/libs/kappa/src/sneaky.cpp")
 
 run("building again once the includes are gone" succeeds ${build})

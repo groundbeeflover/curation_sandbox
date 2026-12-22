@@ -46,12 +46,15 @@
 //   box, adding and storing nothing, when there is no wall A, when wall A is full and when the
 //   image's bytes do not hash to image_sha256.
 //
+// And M1-52 (#202): Lights > Add spot lights the exhibit hung last in this run, by any command
+// (Works > Add painting..., a sample, or a transaction committed directly), while it is there;
+// else, and after New or Open until something is hung, the exhibit with the greatest id.
+//
 // Most tests use a bare MainWindow (no feature but those registered, no viewport, no GPU: they run
 // anywhere), build the room with editor::new_room and hang the work already there with
-// editor::add_work_in_row, both committed directly: Lights > Add spot prefers the painting Works >
-// Add painting hung last, so Add painting is not used. The last test uses the application's window
+// editor::add_work_in_row, both committed directly. The last test uses the application's window
 // and the real data, data/samples/paintings/. Every message box is modal, so the tests answer it
-// from a timer that runs inside its event loop (ModalAnswerer, as in test_walking_skeleton.cpp).
+// from a timer that runs inside its event loop (ui_test.hpp's ModalAnswerer).
 
 #include "ui_test.hpp"
 
@@ -73,7 +76,6 @@
 #include <QByteArray>
 #include <QChar>
 #include <QCryptographicHash>
-#include <QDialog>
 #include <QDockWidget>
 #include <QFile>
 #include <QIODevice>
@@ -83,17 +85,15 @@
 #include <QJsonParseError>
 #include <QJsonValue>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPoint>
-#include <QPointer>
 #include <QRect>
 #include <QStatusBar>
 #include <QString>
 #include <QTest>
-#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QUrl>
@@ -103,10 +103,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -131,10 +131,6 @@ using Catch::Matchers::WithinAbs;
 using cs::ui::MainWindow;
 namespace doc = cs::doc;
 namespace fs = std::filesystem;
-
-// How long a message box may take to appear and be answered before a test stops waiting.
-// Generous, for the sanitizers of the debug build; qWaitFor returns as soon as it is answered.
-constexpr int modal_timeout_ms = 20000;
 
 // ---- The test data ---------------------------------------------------------------------------
 
@@ -326,19 +322,24 @@ std::string item_text(const QString& title, const QString& artist, int width_mm,
 
 // ---- Menus -----------------------------------------------------------------------------------
 
-// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text).
+// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text). Found
+// first and then required, rather than a FAIL after the loop: MSVC knows FAIL throws and rejects a
+// return after it as unreachable (C4702), and GCC wants one.
 QAction* menu_action(MainWindow& window, const QString& menu_title, const QString& item) {
     INFO("the menu bar:\n" << cs::ui::test::to_string(cs::ui::test::menu_bar_layout(window)));
     QMenu* menu = cs::ui::test::find_menu(window, menu_title);
     REQUIRE(menu != nullptr);
+    QAction* found = nullptr;
     for (QAction* action : menu->actions()) {
         if (!action->isSeparator() && cs::ui::test::plain_text(action->text()) == item) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
+    INFO("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
                       << "\"");
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // Works > Add sample painting.
@@ -382,16 +383,19 @@ std::vector<std::string> item_texts(const QMenu& menu) {
     return texts;
 }
 
-// The submenu's item of the sample `id`.
+// The submenu's item of the sample `id`, found first and then required (menu_action says why).
 QAction* sample_item(const QMenu& menu, const std::string& id) {
+    QAction* found = nullptr;
     for (QAction* action : sample_items(menu)) {
         if (action->data().toString().toStdString() == id) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item for the sample \"" << id << "\"; the items' ids are "
+    INFO("no item for the sample \"" << id << "\"; the items' ids are "
                                      << Catch::Detail::stringify(item_ids(menu)));
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // What a curator's opening the submenu does: it emits aboutToShow, and the submenu reads its
@@ -457,161 +461,11 @@ double hung_width_of(const doc::Document& document, const doc::Uuid& work,
 
 // ---- Modal dialogs and message boxes ---------------------------------------------------------
 
-// A modal widget as it was when it was answered.
-struct SeenModal {
-    std::string class_name;
-    std::string object_name;
-    bool message_box = false;
-    std::string text; // a message box's text and informative text
-    Qt::TextFormat text_format = Qt::AutoText;
-    bool unexpected = false; // beyond the answers given: rejected unread
-};
-
-std::string describe(const SeenModal& seen) {
-    return seen.class_name + " \"" + seen.object_name + "\"" +
-           (seen.message_box ? " saying \"" + seen.text + "\"" : std::string()) +
-           (seen.unexpected ? " (unexpected)" : "");
-}
-
-SeenModal describe_modal(QWidget& modal) {
-    SeenModal seen;
-    seen.class_name = modal.metaObject()->className();
-    seen.object_name = modal.objectName().toStdString();
-    if (const auto* box = qobject_cast<QMessageBox*>(&modal)) {
-        seen.message_box = true;
-        seen.text = (box->text() + box->informativeText()).toStdString();
-        seen.text_format = box->textFormat();
-    }
-    return seen;
-}
-
-void close_modal(QWidget& modal, bool accept) {
-    if (auto* dialog = qobject_cast<QDialog*>(&modal)) {
-        if (accept) {
-            dialog->accept();
-        } else {
-            dialog->reject();
-        }
-    } else {
-        modal.close();
-    }
-}
-
-// Reads what a test needs from a modal widget; returns true to accept it, false to reject it.
-// Never asserts: it runs inside the modal's event loop.
-using Answer = std::function<bool(QWidget& modal)>;
-
-// Answers the modal widgets that open while it lives, in order: the first with answers[0], the
-// next with answers[1], and any beyond them by rejecting it, marked unexpected, so that a test
-// never hangs on a modal it did not expect. A timer polls QApplication::activeModalWidget(). The
-// modal is accepted or rejected from a queued call, after the answer has returned. (As
-// test_walking_skeleton.cpp's.)
-class ModalAnswerer {
-  public:
-    explicit ModalAnswerer(std::vector<Answer> answers = {}) : state_(std::make_shared<State>()) {
-        state_->answers = std::move(answers);
-        timer_.setInterval(5);
-        QObject::connect(&timer_, &QTimer::timeout, [state = state_] { poll(state); });
-        timer_.start();
-    }
-    ~ModalAnswerer() {
-        timer_.stop();
-        close_open_modals();
-    }
-    ModalAnswerer(const ModalAnswerer&) = delete;
-    ModalAnswerer& operator=(const ModalAnswerer&) = delete;
-    ModalAnswerer(ModalAnswerer&&) = delete;
-    ModalAnswerer& operator=(ModalAnswerer&&) = delete;
-
-    // Waits until every answer has been given and no modal is open; then stops answering, and
-    // rejects any modal still open. True when every answer was given and none had to be closed.
-    bool finish(int timeout_ms = modal_timeout_ms) {
-        const bool answered = QTest::qWaitFor(
-            [this] {
-                return state_->used >= state_->answers.size() &&
-                       QApplication::activeModalWidget() == nullptr;
-            },
-            timeout_ms);
-        timer_.stop();
-        const bool left_open = close_open_modals();
-        return answered && !left_open;
-    }
-
-    [[nodiscard]] const std::vector<SeenModal>& seen() const { return state_->seen; }
-
-    [[nodiscard]] std::string log() const {
-        std::string text;
-        for (const SeenModal& seen : state_->seen) {
-            text += describe(seen) + "\n";
-        }
-        return text.empty() ? "(no modal)" : text;
-    }
-
-  private:
-    struct State {
-        std::vector<Answer> answers;
-        std::size_t used = 0;
-        std::vector<SeenModal> seen;
-        std::vector<QPointer<QWidget>> closing; // answered, their close queued
-    };
-
-    static void poll(const std::shared_ptr<State>& state) {
-        QWidget* modal = QApplication::activeModalWidget();
-        if (modal == nullptr || !modal->isVisible()) {
-            return;
-        }
-        for (const QPointer<QWidget>& closing : state->closing) {
-            if (closing == modal) {
-                return;
-            }
-        }
-        SeenModal seen = describe_modal(*modal);
-        bool accept = false;
-        if (state->used < state->answers.size()) {
-            accept = state->answers[state->used](*modal);
-        } else {
-            seen.unexpected = true;
-        }
-        ++state->used;
-        state->seen.push_back(std::move(seen));
-        state->closing.emplace_back(modal);
-        const QPointer<QWidget> target(modal);
-        QTimer::singleShot(0, modal, [state, target, accept] {
-            if (target.isNull()) {
-                return;
-            }
-            std::erase_if(state->closing,
-                          [&](const QPointer<QWidget>& widget) { return widget == target; });
-            close_modal(*target, accept);
-        });
-    }
-
-    // Rejects every modal still open, recording each as unexpected. True when there was one.
-    bool close_open_modals() {
-        bool any = false;
-        for (int i = 0; i < 16; ++i) {
-            QWidget* modal = QApplication::activeModalWidget();
-            if (modal == nullptr) {
-                break;
-            }
-            any = true;
-            SeenModal seen = describe_modal(*modal);
-            seen.unexpected = true;
-            state_->seen.push_back(std::move(seen));
-            close_modal(*modal, false);
-            QApplication::processEvents();
-        }
-        return any;
-    }
-
-    std::shared_ptr<State> state_;
-    QTimer timer_;
-};
-
-// Accepts a message box (or any modal) as it is.
-Answer accept_as_is() {
-    return [](QWidget&) { return true; };
-}
+using cs::ui::test::accept_as_is;
+using cs::ui::test::Answer;
+using cs::ui::test::describe;
+using cs::ui::test::ModalAnswerer;
+using cs::ui::test::SeenModal;
 
 // ---- The window and the commands -------------------------------------------------------------
 
@@ -695,17 +549,70 @@ void check_one_message(const std::vector<SeenModal>& seen) {
     CHECK(seen[0].text_format == Qt::PlainText);
 }
 
-// Lights > Add spot, which asks nothing while no light aims at the work it lights.
-void add_spot(MainWindow& window) {
+// Lights > Add spot, which asks nothing while no light aims at the work it lights. Returns the
+// exhibit the new spot aims at.
+doc::Uuid add_spot(MainWindow& window) {
     QAction* action = menu_action(window, QStringLiteral("Lights"), add_spot_text());
-    const std::size_t before = luminaires_of(window.document()).size();
+    const std::vector<doc::Uuid> before = luminaires_of(window.document());
     ModalAnswerer answers;
     action->trigger();
     const bool finished = answers.finish();
     INFO("modals:\n" << answers.log());
     REQUIRE(finished);
     REQUIRE(answers.seen().empty());
-    REQUIRE(luminaires_of(window.document()).size() == before + 1);
+    std::vector<doc::Uuid> added;
+    for (const doc::Uuid& luminaire : luminaires_of(window.document())) {
+        if (std::ranges::find(before, luminaire) == before.end()) {
+            added.push_back(luminaire);
+        }
+    }
+    REQUIRE(added.size() == 1);
+    const doc::Aim aim = window.document().find_entity(added.front())->luminaire->aim;
+    const auto* at = std::get_if<doc::AimAtEntity>(&aim);
+    REQUIRE(at != nullptr);
+    return at->target;
+}
+
+// Works > Add painting..., the skeleton's chart typed into its dialog at the dialog's default
+// size, which asks nothing more. Returns the new work's id.
+doc::Uuid add_painting(MainWindow& window) {
+    QAction* action = menu_action(window, QStringLiteral("Works"), add_painting_text());
+    const std::set<doc::Uuid> before = work_ids(window.document());
+    const QString chart = qstring(skeleton_chart());
+    ModalAnswerer answers({[chart](QWidget& modal) {
+        auto* file = modal.findChild<QLineEdit*>(QStringLiteral("painting_file"));
+        if (file == nullptr) {
+            return false;
+        }
+        file->setText(chart);
+        return true;
+    }});
+    action->trigger();
+    const bool finished = answers.finish();
+    INFO("modals:\n" << answers.log());
+    REQUIRE(finished);
+    REQUIRE(answers.seen().size() == 1);
+    REQUIRE(answers.unexpected() == 0);
+    std::vector<doc::Uuid> added;
+    for (const doc::Uuid& work : work_ids(window.document())) {
+        if (!before.contains(work)) {
+            added.push_back(work);
+        }
+    }
+    REQUIRE(added.size() == 1);
+    return added.front();
+}
+
+// An exhibit hung directly, with ids from a clock in 2100: greater than any id a window makes
+// today, as in a project saved on a machine whose clock was ahead. Returns the exhibit.
+doc::Uuid hang_from_the_future(MainWindow& window) {
+    doc::IdGenerator ahead(1, [] { return std::int64_t{4'102'444'800'000}; });
+    const doc::AssetRef image{.sha256 = std::string(64, 'a'), .extension = "png"};
+    cs::editor::AddedWork added = cs::editor::add_work_in_row(window.document(), ahead, image, 0.5,
+                                                              0.4, "Hung on a clock ahead");
+    const doc::Uuid exhibit = added.exhibit;
+    window.commit(std::move(added.transaction));
+    return exhibit;
 }
 
 // The application's window, with or without a viewport (no Vulkan device): its menus work either
@@ -875,9 +782,11 @@ TEST_CASE("Sample paintings: the Works menu has Add sample painting after Add pa
 // "“Title”, Artist (H × W cm)" (the contract); the [ui] criterion: "the submenu lists it". The test
 // folder's manifests from the smallest long side: test-sample (400 x 300 mm), then missing-sample
 // (300 x 500 mm), though its file name comes first. Each item holds its sample's id as its data.
-// Reading the folders again (aboutToShow) lists the same items, not each twice.
-TEST_CASE("Sample paintings: the submenu lists each manifest as '“Title”, Artist (H x W cm)', the "
-          "smallest first, with its id as the item's data",
+// Reading the folders again (aboutToShow) lists the same items, not each twice. The name is ASCII:
+// on Windows, CTest hands it to the test program in the ANSI code page, where curly quotes become
+// '?' and the name then matches no test.
+TEST_CASE("Sample paintings: the submenu lists each manifest as 'Title, Artist (H x W cm)', the "
+          "title in curly quotes, the smallest first, with its id as the item's data",
           "[ui]") {
     cs::ui::test::require_offscreen();
     MainWindow window;
@@ -1374,7 +1283,8 @@ TEST_CASE("Sample paintings: choosing the test sample hangs it at 40 x 30 cm bes
     CHECK(work.source == doc::WorkSource{doc::FromCatalogue{"test-sample", test_sample_sha256}});
     // The status bar says where and how large (the UX review).
     CHECK(window.statusBar()->currentMessage().toStdString() ==
-          "“Test Sample” hangs on wall A at its true size, 30 × 40 cm unframed");
+          "“Test Sample” hangs on wall A at its true size, 30 × 40 cm unframed. Lights > Add "
+          "spot lights it");
 
     // The image, stored once under its content's name, the same bytes; the committed file left
     // where it is.
@@ -1438,6 +1348,91 @@ TEST_CASE("Sample paintings: Lights > Add spot after choosing a sample aims at t
     REQUIRE(luminaires.size() == 1);
     CHECK(document.find_entity(luminaires.front())->luminaire->aim ==
           doc::Aim{doc::AimAtEntity{sample_exhibit}});
+}
+
+// ==== Lights > Add spot after either command (M1-52) ==========================================
+
+// Acceptance criterion: "After Add painting... and then a sample painting, Add spot aims at the
+// sample's exhibit, with no question asked". The issue's steps: before the fix, the second Add spot
+// asked whether to add a second spot to the chart (add_spot fails on any modal).
+TEST_CASE("Add spot: after Add painting... and then a sample, Add spot aims at the sample, asking "
+          "nothing",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    MainWindow window;
+    register_samples(window, test_samples(), test_samples());
+    build_room(window);
+    const doc::Uuid chart = add_painting(window);
+    CHECK(add_spot(window) == exhibit_of_work(window.document(), chart));
+
+    const doc::Uuid sample = choose_sample(window, "test-sample");
+    CHECK(add_spot(window) == exhibit_of_work(window.document(), sample));
+}
+
+// Acceptance criterion: "After a sample painting and then Add painting..., Add spot aims at the Add
+// painting exhibit".
+TEST_CASE("Add spot: after a sample and then Add painting..., Add spot aims at the painting",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    MainWindow window;
+    register_samples(window, test_samples(), test_samples());
+    build_room(window);
+    const doc::Uuid sample = choose_sample(window, "test-sample");
+    CHECK(add_spot(window) == exhibit_of_work(window.document(), sample));
+
+    const doc::Uuid chart = add_painting(window);
+    CHECK(add_spot(window) == exhibit_of_work(window.document(), chart));
+}
+
+// Acceptance criterion: "When the exhibit hung last is gone (its hang undone), Add spot aims at the
+// exhibit with the greatest id, as today". The exhibit with the greatest id is one hung on a clock
+// ahead, between Add painting and the sample: not the painting hung before the sample.
+TEST_CASE("Add spot: with the sample hung last undone, Add spot aims at the exhibit with the "
+          "greatest id",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    MainWindow window;
+    register_samples(window, test_samples(), test_samples());
+    build_room(window);
+    const doc::Uuid chart = add_painting(window);
+    const doc::Uuid chart_exhibit = exhibit_of_work(window.document(), chart);
+    const doc::Uuid ahead = hang_from_the_future(window);
+    const doc::Uuid sample = choose_sample(window, "test-sample");
+    const doc::Uuid sample_exhibit = exhibit_of_work(window.document(), sample);
+    REQUIRE(chart_exhibit < ahead);
+    REQUIRE(sample_exhibit < ahead);
+
+    window.undo(); // the sample's hang
+    REQUIRE(window.document().find_entity(sample_exhibit) == nullptr);
+    CHECK(add_spot(window) == ahead);
+}
+
+// Acceptance criterion: "Opening a project still lights the exhibit with the greatest id until
+// something is hung in this run". The project's greatest id is an exhibit hung on a clock ahead,
+// before the sample hung last; saving it keeps what was hung last (Save is not Open), opening it
+// forgets it, and the next hang is the one Add spot lights.
+TEST_CASE("Add spot: in a project just opened, Add spot aims at the exhibit with the greatest id "
+          "until something is hung",
+          "[ui]") {
+    cs::ui::test::require_offscreen();
+    MainWindow window;
+    register_samples(window, test_samples(), test_samples());
+    build_room(window);
+    add_painting(window);
+    const doc::Uuid ahead = hang_from_the_future(window);
+    const doc::Uuid sample = choose_sample(window, "test-sample");
+    const doc::Uuid sample_exhibit = exhibit_of_work(window.document(), sample);
+    REQUIRE(sample_exhibit < ahead);
+    const fs::path saved = cs::ui::test::fresh_out_folder("add-spot-opened");
+    window.save_project(saved);
+    CHECK(add_spot(window) == sample_exhibit);
+
+    window.open_project(saved);
+    REQUIRE(window.document().find_entity(sample_exhibit) != nullptr);
+    CHECK(add_spot(window) == ahead);
+
+    const doc::Uuid again = choose_sample(window, "test-sample");
+    CHECK(add_spot(window) == exhibit_of_work(window.document(), again));
 }
 
 // Choosing a sample twice hangs it twice (a curator may try two places for one painting), and the

@@ -25,7 +25,6 @@
 #include <memory>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -275,14 +274,19 @@ World with_spot(const World& world, double lumens, double beam_angle_rad, double
     return copy;
 }
 
+// Found first and then required, rather than a FAIL after the loop: MSVC knows FAIL throws and
+// rejects the code after it as unreachable (C4702), and GCC wants a return or a throw there.
 cs::material::PaintingMaterial& painting_parameters(World& world) {
+    cs::material::PaintingMaterial* found = nullptr;
     for (Material& material : world.materials) {
         if (auto* surface = std::get_if<PaintingSurface>(&material)) {
-            return surface->parameters;
+            found = &surface->parameters;
+            break;
         }
     }
-    FAIL("the world has no painting surface");
-    throw std::logic_error("unreachable");
+    INFO("the world has no painting surface");
+    REQUIRE(found != nullptr);
+    return *found;
 }
 
 } // namespace

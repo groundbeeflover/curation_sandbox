@@ -61,8 +61,10 @@ the policy of ADR 0009, so the owner decides it, in a pull request of its own.
 ## Libraries from vcpkg
 
 Manifest mode, pinned by the `builtin-baseline` in `vcpkg.json`. Modules link these through
-`cs_add_module(... EXTERNAL ...)` in `libs/<module>/CMakeLists.txt`; a module's external
-libraries are visible to the modules that declare it.
+`cs_add_module(... EXTERNAL ...)` or `cs_add_module(... PRIVATE_EXTERNAL ...)` in
+`libs/<module>/CMakeLists.txt`. Only a module's `EXTERNAL` libraries, whose types appear in its
+public headers, are visible to the modules that declare it; a module that includes any other
+library declares it itself.
 
 | Port | Version | Licence | Purpose | Module |
 | --- | --- | --- | --- | --- |
@@ -73,7 +75,7 @@ libraries are visible to the modules that declare it.
 | `miniz` | 3.1.2 | `MIT` | The zip container of `.curation` files; also tinyexr's compression | doc |
 | `nlohmann-json` | 3.12.0 | `MIT` | JSON of project files and manifests | doc |
 | `shader-slang` | 2026.21 | `Apache-2.0 WITH LLVM-exception` | `slangc`, which compiles the shaders to SPIR-V at build time. A build tool, declared `"host": true` so that vcpkg installs it for the machine that builds: its library is never linked or shipped, so the licences of what its binaries bundle (LLVM, glslang, SPIRV-Tools) do not reach our packages | gpu (build only) |
-| `stb` | 2026-08-02 | `MIT OR Unlicense` | `stb_image` (PNG and JPEG import), `stb_image_write` (PNG output), later `stb_truetype` (the overlay's font atlas) | core; assets and gpu through core |
+| `stb` | 2026-08-02 | `MIT OR Unlicense` | `stb_image` (PNG and JPEG import), `stb_image_write` (PNG output), later `stb_truetype` (the overlay's font atlas) | core, assets; engine's and the integration tests |
 | `tiff` | 4.7.2 | `libtiff` | TIFF import. Only the `zip` feature (Deflate; LZW is built in): JPEG, LZMA and other codecs are left out, which keeps the code that reads hostile files small | assets |
 | `tinyexr` | 3.2.0 | `BSD-3-Clause` | EXR read and write (it includes parts of OpenEXR, also BSD-3-Clause) | core |
 | `vk-bootstrap` | 1.4.363 | `MIT` | Vulkan instance and device selection, including headless | gpu |

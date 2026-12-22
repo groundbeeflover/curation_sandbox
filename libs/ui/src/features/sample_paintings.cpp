@@ -20,6 +20,7 @@
 // left out of the menu.
 
 #include "features/feature.hpp"
+#include "message_box.hpp"
 
 #include <cs/assets/project_assets.hpp>
 #include <cs/assets/texture.hpp>
@@ -41,7 +42,6 @@
 #include <QJsonValue>
 #include <QLocale>
 #include <QMenu>
-#include <QMessageBox>
 #include <QStatusBar>
 #include <QString>
 #include <QStringList>
@@ -387,14 +387,6 @@ QString plain_tooltip(const QString& text) {
 
 // ---- Choosing a sample -----------------------------------------------------------------------
 
-// A message box that shows its text as written, as skeleton_commands.cpp's: titles come from
-// manifests, which are hostile (CLAUDE.md).
-void warn(MainWindow& window, const QString& title, const QString& text) {
-    QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::Ok, &window);
-    box.setTextFormat(Qt::PlainText);
-    box.exec();
-}
-
 // The wait cursor while the window cannot answer (the image is hashed, decoded and uploaded on the
 // UI thread).
 class Busy {
@@ -464,10 +456,10 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
         const Busy busy;
         matches = has_sha256(image, sample.image_sha256);
     }
-    if (const QString* error = std::get_if<QString>(&matches)) {
+    if (const QString* read_error = std::get_if<QString>(&matches)) {
         // Downloading it again would not help: it is there but cannot be read.
         warn(window, cannot_add,
-             MainWindow::tr("The image of “%1” cannot be read: %2").arg(title, *error));
+             MainWindow::tr("The image of “%1” cannot be read: %2").arg(title, *read_error));
         return;
     }
     if (!std::get<bool>(matches)) {
@@ -515,9 +507,9 @@ void add_sample(MainWindow& window, const Sample& sample, const fs::path& images
             const Busy busy; // the image goes to the GPU
             window.commit(std::move(added.transaction));
         }
-        // Add spot is not named: it lights the painting Add painting hung last, when there is one.
         window.statusBar()->showMessage(
-            MainWindow::tr("“%1” hangs on wall A at its true size, %2 unframed")
+            MainWindow::tr("“%1” hangs on wall A at its true size, %2 unframed. Lights > Add spot "
+                           "lights it")
                 .arg(title, size_text(sample)),
             passing_message_ms);
     } catch (const std::exception& e) {

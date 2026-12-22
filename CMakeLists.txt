@@ -36,6 +36,8 @@ foreach(helper IN LISTS cs_helpers)
 endforeach()
 
 # ---- Project parts -----------------------------------------------------------
+# Vendored third-party code first (third_party/), so that any module can declare its targets.
+add_subdirectory(third_party)
 # Every module under libs/ (blueprint section 7). Modules may name each other in any order;
 # links are resolved once all of them are configured.
 cs_add_subdirectories("${PROJECT_SOURCE_DIR}/libs")
