@@ -192,15 +192,20 @@ Face face_a(const Wall& wall) {
     return {wall.start_m + offset, wall.end_m + offset, left};
 }
 
+// Found first and then required, rather than a FAIL after the loop: MSVC knows FAIL throws and
+// rejects a return after it as unreachable (C4702), and GCC wants one.
 std::pair<Uuid, const Wall*> wall_labelled(std::string_view label) {
+    std::pair<Uuid, const Wall*> found{};
     for (const Uuid& id : entities_with(ComponentKind::wall)) {
         const Wall& wall = *skeleton().find_entity(id)->wall;
         if (wall.label == label) {
-            return {id, &wall};
+            found = {id, &wall};
+            break;
         }
     }
-    FAIL("no wall labelled " << label);
-    return {};
+    INFO("no wall labelled " << label);
+    REQUIRE(found.second != nullptr);
+    return found;
 }
 
 void check_near(Vec2 actual, Vec2 expected, double tolerance) {

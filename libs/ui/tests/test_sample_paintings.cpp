@@ -322,19 +322,24 @@ std::string item_text(const QString& title, const QString& artist, int width_mm,
 
 // ---- Menus -----------------------------------------------------------------------------------
 
-// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text).
+// The item of a menu of the menu bar, by their texts as a reader sees them (plain_text). Found
+// first and then required, rather than a FAIL after the loop: MSVC knows FAIL throws and rejects a
+// return after it as unreachable (C4702), and GCC wants one.
 QAction* menu_action(MainWindow& window, const QString& menu_title, const QString& item) {
     INFO("the menu bar:\n" << cs::ui::test::to_string(cs::ui::test::menu_bar_layout(window)));
     QMenu* menu = cs::ui::test::find_menu(window, menu_title);
     REQUIRE(menu != nullptr);
+    QAction* found = nullptr;
     for (QAction* action : menu->actions()) {
         if (!action->isSeparator() && cs::ui::test::plain_text(action->text()) == item) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
+    INFO("no item \"" << item.toStdString() << "\" in the menu \"" << menu_title.toStdString()
                       << "\"");
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // Works > Add sample painting.
@@ -378,16 +383,19 @@ std::vector<std::string> item_texts(const QMenu& menu) {
     return texts;
 }
 
-// The submenu's item of the sample `id`.
+// The submenu's item of the sample `id`, found first and then required (menu_action says why).
 QAction* sample_item(const QMenu& menu, const std::string& id) {
+    QAction* found = nullptr;
     for (QAction* action : sample_items(menu)) {
         if (action->data().toString().toStdString() == id) {
-            return action;
+            found = action;
+            break;
         }
     }
-    FAIL("no item for the sample \"" << id << "\"; the items' ids are "
+    INFO("no item for the sample \"" << id << "\"; the items' ids are "
                                      << Catch::Detail::stringify(item_ids(menu)));
-    return nullptr;
+    REQUIRE(found != nullptr);
+    return found;
 }
 
 // What a curator's opening the submenu does: it emits aboutToShow, and the submenu reads its
@@ -774,9 +782,11 @@ TEST_CASE("Sample paintings: the Works menu has Add sample painting after Add pa
 // "“Title”, Artist (H × W cm)" (the contract); the [ui] criterion: "the submenu lists it". The test
 // folder's manifests from the smallest long side: test-sample (400 x 300 mm), then missing-sample
 // (300 x 500 mm), though its file name comes first. Each item holds its sample's id as its data.
-// Reading the folders again (aboutToShow) lists the same items, not each twice.
-TEST_CASE("Sample paintings: the submenu lists each manifest as '“Title”, Artist (H x W cm)', the "
-          "smallest first, with its id as the item's data",
+// Reading the folders again (aboutToShow) lists the same items, not each twice. The name is ASCII:
+// on Windows, CTest hands it to the test program in the ANSI code page, where curly quotes become
+// '?' and the name then matches no test.
+TEST_CASE("Sample paintings: the submenu lists each manifest as 'Title, Artist (H x W cm)', the "
+          "title in curly quotes, the smallest first, with its id as the item's data",
           "[ui]") {
     cs::ui::test::require_offscreen();
     MainWindow window;
