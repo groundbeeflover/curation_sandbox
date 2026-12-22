@@ -18,6 +18,7 @@
 
 #include <cs/editor/tools/wall_tool.hpp>
 
+#include <cs/editor/commands/hanging.hpp>
 #include <cs/editor/commands/room.hpp>
 #include <cs/editor/tool.hpp>
 
@@ -27,6 +28,7 @@
 #include <cs/doc/history.hpp>
 #include <cs/doc/transaction.hpp>
 #include <cs/doc/uuid.hpp>
+#include <cs/geom/wall_face.hpp>
 #include <cs/geom/walls.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -990,6 +992,118 @@ TEST_CASE("criterion 3, closing a loop: a chain drawn clockwise has its outline 
     CHECK(is_rotation_of(outline, reversed));
     // With each corner within 1e-9 m, the area is within 1e-9 m x the perimeter, 14 m.
     CHECK_THAT(signed_area(outline), WithinAbs(12.0, snapped_m * 14.0));
+}
+
+TEST_CASE("criterion 3, closing a loop drawn clockwise turns its walls, so that every face A looks "
+          "into the room and Add painting hangs inside it",
+          "[editor][wall_tool]") {
+    Session s;
+    const std::vector<dvec2> corners{{0.0, 0.0}, {0.0, 3.0}, {4.0, 3.0}, {4.0, 0.0}};
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        s.send(press_at(corners[i]));
+    }
+    const doc::Document before_closing = s.document();
+    const Step closed = s.send(press_at(corners.front() + dvec2{0.04, 0.05}));
+    REQUIRE(closed.transaction.has_value());
+    CHECK(*closed.transaction == "Draw wall and room");
+
+    const std::vector<doc::Uuid> walls = wall_ids(s.document());
+    REQUIRE(walls.size() == 4);
+    const dvec2 middle{2.0, 1.5};
+    for (std::size_t i = 0; i < walls.size(); ++i) {
+        const doc::Wall& wall = wall_of(s.document(), walls[i]);
+        INFO("wall " << wall.label);
+        // Lettered as drawn, each wall now runs the other way: from the corner after its drawn
+        // start to that start, both copied exactly.
+        CHECK(wall.label == wall_label(i));
+        CHECK(wall.start_m == doc::Vec2{corners[(i + 1) % 4].x, corners[(i + 1) % 4].y});
+        CHECK(wall.end_m == doc::Vec2{corners[i].x, corners[i].y});
+        const geom::FaceFrame face_a = geom::wall_face_frame(plan(wall.start_m), plan(wall.end_m),
+                                                             wall.thickness_m, geom::WallFace::a);
+        const dvec3 to_middle = dvec3(middle, 0.0) - face_a.point(face_a.length_m / 2.0, 0.0);
+        CHECK(glm::dot(face_a.normal, to_middle) > 0.0);
+    }
+    // Every end still meets the next wall's exactly, so the corners stay joined.
+    for (std::size_t i = 0; i < walls.size(); ++i) {
+        CHECK(wall_of(s.document(), walls[(i + 1) % 4]).end_m ==
+              wall_of(s.document(), walls[i]).start_m);
+    }
+    for (const geom::BuiltWall& built : geom::wall_meshes(geom_walls(s.document()))) {
+        CHECK(built.problem.empty());
+    }
+
+    // Add painting hangs on face A of wall A, now inside the room.
+    const doc::AssetRef image{
+        .sha256 = "26d3b28857e3da2b25625116fcf14d505ad4ff83944c83cdb74759ad56f23b6a",
+        .extension = "png"};
+    AddedWork added = add_work(s.document(), s.ids, image, 0.73, 0.92, "Test chart");
+    s.history.commit(std::move(added.transaction));
+    const doc::Entity& exhibit = entity_of(s.document(), added.exhibit);
+    REQUIRE(exhibit.placement.has_value());
+    const auto* on_wall = std::get_if<doc::OnWall>(&*exhibit.placement);
+    REQUIRE(on_wall != nullptr);
+    const doc::Wall& a = wall_of(s.document(), on_wall->wall);
+    CHECK(a.label == "A");
+    const geom::FaceFrame face = geom::wall_face_frame(
+        plan(a.start_m), plan(a.end_m), a.thickness_m,
+        on_wall->face == doc::WallFace::a ? geom::WallFace::a : geom::WallFace::b);
+    const dvec3 centre =
+        face.point(on_wall->distance_m, on_wall->centre_height_m, on_wall->stand_off_m);
+    CHECK(centre.x > 0.0);
+    CHECK(centre.x < 4.0);
+    CHECK(centre.y > 0.0);
+    CHECK(centre.y < 3.0);
+
+    // Undoing Add painting, then the closing step, which goes back whole: the walls run as drawn.
+    s.history.undo();
+    s.history.undo();
+    CHECK(s.document() == before_closing);
+}
+
+TEST_CASE("criterion 3, closing a loop drawn clockwise leaves its walls as drawn when something "
+          "already hangs on one of them, and says so",
+          "[editor][wall_tool]") {
+    Session s;
+    const std::vector<dvec2> corners{{0.0, 0.0}, {0.0, 3.0}, {4.0, 3.0}, {4.0, 0.0}};
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        s.send(press_at(corners[i]));
+    }
+    // Add painting, a command rather than a tool event, run while the chain is open: it hangs on
+    // face A of wall A, which then looks out of the room to be.
+    const doc::AssetRef image{
+        .sha256 = "26d3b28857e3da2b25625116fcf14d505ad4ff83944c83cdb74759ad56f23b6a",
+        .extension = "png"};
+    AddedWork added = add_work(s.document(), s.ids, image, 0.73, 0.92, "Test chart");
+    s.history.commit(std::move(added.transaction));
+    const std::vector<doc::Uuid> drawn = wall_ids(s.document());
+    REQUIRE(drawn.size() == 3);
+    const doc::Wall a_before = wall_of(s.document(), drawn[0]);
+    const doc::Placement placed = *entity_of(s.document(), added.exhibit).placement;
+
+    const Step closed = s.send(press_at(corners.front() + dvec2{0.04, 0.05}));
+    REQUIRE(closed.transaction.has_value());
+    CHECK(*closed.transaction == "Draw wall and room");
+    CHECK_FALSE(closed.warning.empty());
+    // Nothing turned: the work stays where it was hung.
+    CHECK(wall_of(s.document(), drawn[0]) == a_before);
+    CHECK(*entity_of(s.document(), added.exhibit).placement == placed);
+    const std::vector<doc::Uuid> walls = wall_ids(s.document());
+    REQUIRE(walls.size() == 4);
+    CHECK(wall_of(s.document(), walls[3]).start_m == doc::Vec2{4.0, 0.0});
+    CHECK(wall_of(s.document(), walls[3]).end_m == doc::Vec2{0.0, 0.0});
+}
+
+TEST_CASE("criterion 3, closing a loop drawn anticlockwise keeps its walls as drawn",
+          "[editor][wall_tool]") {
+    Session s;
+    const Step closed =
+        draw_loop(s, {{0.0, 0.0}, {4.0, 0.0}, {4.0, 3.0}, {0.0, 3.0}}, {0.04, 0.05});
+    REQUIRE(closed.transaction.has_value());
+    const std::vector<doc::Uuid> walls = wall_ids(s.document());
+    REQUIRE(walls.size() == 4);
+    CHECK(wall_of(s.document(), walls[0]).start_m == doc::Vec2{0.0, 0.0});
+    CHECK(wall_of(s.document(), walls[0]).end_m == doc::Vec2{4.0, 0.0});
+    CHECK(wall_of(s.document(), walls[3]).end_m == doc::Vec2{0.0, 0.0});
 }
 
 TEST_CASE("criterion 3, closing a loop: walls that cross make no room; the wall is added and the "

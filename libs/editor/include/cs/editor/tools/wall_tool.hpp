@@ -94,6 +94,13 @@ struct WallToolSettings {
 //     wall is added without a room and the warning says so. If the document already has a room
 //     on the floor at 0 through the same corners (walls drawn around a room that had none), the
 //     wall is added without a second room, as "Draw wall".
+//     A loop drawn clockwise (and not crossing itself) has every wall of the chain turned in the
+//     same transaction, the closing one included: start_m and end_m swap, so that face A, on the
+//     left of the line from start to end (ADR 0008), looks into the room, as the skeleton's walls
+//     do and as Add painting expects. Labels, names and the exact values of the ends stay, so the
+//     joints stay; undoing the step gives the walls back as drawn. If something already hangs on a
+//     wall of the chain or is cut into it (an opening, or a placement on it or hosted by it), which
+//     turning would move to the other face, no wall is turned and the warning says so.
 //   - Refusals, handled with a warning and no transaction, the wall still being drawn: an end
 //     equal to the start; a typed length that is not > 0; and a wall that geom::wall_meshes, given
 //     the document's walls and the new one, refuses, such as one meeting another at under about

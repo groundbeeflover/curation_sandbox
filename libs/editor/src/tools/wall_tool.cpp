@@ -142,8 +142,15 @@ std::string wall_problem(const doc::Document& document, const doc::Wall& wall) {
     return {};
 }
 
+// The room a closed chain of walls encloses, its outline anticlockwise, and whether the chain ran
+// clockwise.
+struct Enclosure {
+    doc::Room room;
+    bool clockwise = false;
+};
+
 // The room the closed chain of walls through `corners` encloses, or why it encloses none.
-std::variant<doc::Room, std::string> enclosed_room(std::vector<doc::Vec2> corners,
+std::variant<Enclosure, std::string> enclosed_room(std::vector<doc::Vec2> corners,
                                                    double height_m) {
     if (corners.size() > geom::max_outline_points) {
         return "A room has at most " + std::to_string(geom::max_outline_points) +
@@ -164,14 +171,15 @@ std::variant<doc::Room, std::string> enclosed_room(std::vector<doc::Vec2> corner
         const glm::dvec2 b = outline[i + 1] - outline[0];
         twice_area += a.x * b.y - b.x * a.y;
     }
-    if (twice_area < 0.0) {
+    const bool clockwise = twice_area < 0.0;
+    if (clockwise) {
         std::ranges::reverse(corners);
     }
     doc::Room room;
     room.outline_m = std::move(corners);
     room.floor_height_m = 0.0;
     room.ceiling_height_m = height_m;
-    return room;
+    return Enclosure{std::move(room), clockwise};
 }
 
 // Whether two outlines run through the same points, exactly, in the same cyclic order, either way
@@ -201,6 +209,25 @@ bool has_room(const doc::Document& document, const std::vector<doc::Vec2>& outli
     return std::ranges::any_of(document.entities(), [&](const auto& item) {
         const std::optional<doc::Room>& room = item.second.room;
         return room && room->floor_height_m == 0.0 && same_outline(room->outline_m, outline);
+    });
+}
+
+// Whether anything is placed on or cut into the wall: an opening, or a placement on it or hosted
+// by it, which turning the wall would move to its other face.
+bool referred_to(const doc::Document& document, const doc::Uuid& wall) {
+    return std::ranges::any_of(document.entities(), [&](const auto& item) {
+        const doc::Entity& entity = item.second;
+        if (entity.opening && entity.opening->wall == wall) {
+            return true;
+        }
+        if (!entity.placement) {
+            return false;
+        }
+        if (const auto* on_wall = std::get_if<doc::OnWall>(&*entity.placement)) {
+            return on_wall->wall == wall;
+        }
+        const auto* on_host = std::get_if<doc::OnHost>(&*entity.placement);
+        return on_host != nullptr && on_host->host == wall;
     });
 }
 
@@ -340,18 +367,43 @@ ToolResponse WallTool::click(const doc::Vec2& end, const doc::Document& document
     const bool closes = end == starts_.front() && walls_.size() >= 2;
     ToolResponse response = handled();
     std::optional<doc::Room> room;
+    bool turn_chain = false; // a loop drawn clockwise, whose faces A look out until turned
     if (closes) {
         auto enclosed = enclosed_room(starts_, settings_.height_m);
         if (auto* problem = std::get_if<std::string>(&enclosed)) {
             response.warning = std::move(*problem);
-        } else if (!has_room(document, std::get<doc::Room>(enclosed).outline_m)) {
-            room = std::move(std::get<doc::Room>(enclosed));
+        } else {
+            Enclosure& enclosure = std::get<Enclosure>(enclosed);
+            turn_chain = enclosure.clockwise;
+            if (turn_chain && std::ranges::any_of(walls_, [&](const doc::Uuid& drawn) {
+                    return referred_to(document, drawn);
+                })) {
+                turn_chain = false;
+                response.warning = "These walls were drawn clockwise, so their faces A look out of "
+                                   "the room; they were left so, because something already hangs "
+                                   "on them.";
+            }
+            if (!has_room(document, enclosure.room.outline_m)) {
+                room = std::move(enclosure.room);
+            }
         }
     }
     doc::Transaction& transaction =
         response.transaction.emplace(document, room ? "Draw wall and room" : "Draw wall");
     const doc::Uuid id = next_id_ ? *next_id_ : ids_->next();
     next_id_.reset();
+    if (turn_chain) {
+        // Each wall runs the other way, so that face A, on the left of its line, looks into the
+        // room; its ends keep their exact values, so the joints stay.
+        std::swap(entity.wall->start_m, entity.wall->end_m);
+        for (const doc::Uuid& drawn : walls_) {
+            if (const doc::Entity* other = document.find_entity(drawn); other && other->wall) {
+                doc::Wall turned = *other->wall;
+                std::swap(turned.start_m, turned.end_m);
+                transaction.set(drawn, std::move(turned));
+            }
+        }
+    }
     transaction.add_entity(id, std::move(entity));
     if (room) {
         doc::Entity room_entity;
